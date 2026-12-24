@@ -22,4 +22,5 @@ The worker routes every request. A request matching a site's `checkout.submitPat
 
 - Paths are normalised (lowercase, no trailing slash, no `;params`, decoded once) and `submitPath` is matched case-insensitively.
 - The checkout-like heuristic is a backstop on every site, so adapter sites also block other purchase-like non-GET submissions.
+- Every hop of a redirect chain is vetted, not only the first, and a 307 or 308 is vetted with the original method.
 - Only a top-level navigation during an agent action can spend an approval; the pre-action summary is cleared when the action ends.

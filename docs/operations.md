@@ -1,6 +1,6 @@
 # Operations
 
-The macOS scripts and Swift helper below have not been run on a Mac. Treat steps as a checklist to validate.
+The Swift helper has been run on a Mac with fake accounts; [security limitations](security-limitations.md) lists what is still unverified.
 
 ## Install
 
@@ -18,8 +18,8 @@ Prerequisites: Docker Desktop, Node 24, Xcode CLT (Swift 5.9+). The script is ex
 |---|---|
 | `agent add [name]` | Creates an agent (default `hermes`) and writes its token to `~/.agentvault/agent-token`, or `agent-token-<name>` for other names (mode 600) |
 | `pair` | Exchanges keys between the broker and the native helper. Run it again after reinstalling either one. See [architecture](architecture.md) |
-| `credential add <id> --site <site> [--username u] [--label l]` | Saves a password. The helper asks for the username (if not given) and the password, then stores them in the Keychain. The broker records the account. `<site>` must be a reviewed adapter in `sites/`; unknown ids print the known list |
-| `credential rotate <id> --site <site> [--username u]` | Replaces the stored password through the same helper prompt. The broker record and grants stay as they are |
+| `credential add <id> --site <site> [--username u] [--label l]` | Saves a password. The helper asks for the username (if not given) and the password, then stores them in the Keychain. The broker records the account. An id that already exists is refused. `<site>` must be a reviewed adapter in `sites/`; unknown ids print the known list |
+| `credential rotate <id> --site <site>` | Replaces the stored password through the same helper prompt. Keep the username as shown: the helper denies logins if it differs from the broker record. The broker record and grants stay as they are |
 | `credential remove <id>` | Deletes the Keychain item and the broker account. The broker revokes sessions signed in to it within 15s |
 | `accounts` | Lists saved accounts: id, site, label and maximum session length. Passwords are never shown, since only the Keychain holds them |
 | `grant <id> [--transactions] [--approval prompt\|chat\|auto] [--agent name]` | Lets an agent (default `hermes`) use an account. `--transactions` allows purchase approval requests. Approval modes are described [below](#login-approval-modes). Running it again updates the grant |
@@ -53,6 +53,7 @@ Check: `agentvault status` (compose state and token presence).
 | Mac locked or no GUI session | Helper cannot prompt: login and purchase requests return `approval_unavailable` / denial. `chat` and `auto` logins on unattended accounts skip the prompt, but may still fail while locked (unverified, see [limitations](security-limitations.md)). Existing sessions keep working until they expire |
 | Chat provider unreachable, bot not set up, or no tap or reaction within 120s | `chat` grants return `approval_unavailable`; nothing is approved. Check `agentvault audit --event login_approval` and the bot token. On Discord, also check the bot shares a server with you and may DM you, or in channel mode that it can post and react in that channel |
 | Helper not running | `helper_unavailable` (503); nothing is approved |
+| Sign-in fails or times out | `login_failed`; the session is closed and the agent opens a new one. `docker compose logs browser-worker` names the step that failed |
 | Not paired | `helper_unpaired` (503); run `agentvault pair` |
 | Docker not running | The adapter reports "AgentVault broker is unreachable. Is Docker running?" |
 | Broker restart or reboot | On boot the broker marks every `anonymous` and `authenticated` session `terminated`, expires pending and approved transaction approvals, and tells the worker to close all contexts. Worker sessions are in memory and do not survive a worker restart |

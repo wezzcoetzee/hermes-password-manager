@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.18.0",
   "description": "Local-first credential broker and controlled browser for AI agents",
   "engines": {
     "node": ">=24"

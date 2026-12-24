@@ -188,7 +188,7 @@ Transport: HTTP POST to `host.docker.internal:47800`, paths `/v1/login` and `/v1
 POST\n<path>\n<ts>\n<nonce>\n<sha256 hex of body>
 ```
 
-The helper verifies against the pinned broker key and rejects timestamps more than 30s from its clock (`MAX_CLOCK_SKEW_MS`) and reused nonces. It also refuses a login unless the account id, username and origin match what it enrolled, so the broker cannot ask for a credential to be released for a different site. This is what `src/dev-helper/helper.ts` implements; the Swift helper matches it for pairing and a fake-account login on macOS; replay rejection has not been exercised by hand.
+The helper verifies against the pinned broker key and rejects timestamps more than 30s from its clock (`MAX_CLOCK_SKEW_MS`) and reused nonces. It also refuses a login unless the account id, username and origin match what it enrolled, so the broker cannot ask for a credential to be released for a different site. This is what `src/dev-helper/helper.ts` implements; the Swift helper matches it, checked by hand on macOS including replay rejection.
 
 **Response.** `{ payload, signature }` where `payload` is a JSON string and the helper signs `<nonce>\n<sha256 hex of payload>`. The broker verifies with the pinned helper key, then checks that `payload.requestId` equals the id it sent. Failures map to `helper_signature_invalid` or `helper_binding_invalid` (502), unreachable to `helper_unavailable` (503), no pinned key to `helper_unpaired` (503). None is ever treated as approval.
 
@@ -211,7 +211,10 @@ Plain HTTP on the `core` network (`internal: true`). Every call carries `x-av-wo
 ## Browser session controls
 
 - Every request, including sub-resources, goes through `context.route`; the guard checks scheme, origin allowlist (`origin` + `extraOrigins`), private-address resolution (unless `allowPrivateNetwork`), then the transaction rule.
-- Redirects are fetched with `maxRedirects: 0` and each `Location` is vetted, because Playwright does not route redirect hops (found by test).
-- WebSockets go through `routeWebSocket` with the same guard. Service workers, downloads, popups (single tab) and dialogs are blocked or dismissed.
+- Playwright routes only the first request of a redirect chain. The worker fetches it with `maxRedirects: 0` and vets the first `Location`; a CDP `Fetch` listener on the page then vets every later hop, with the method the browser will use. A hop whose check cannot complete stays paused.
+- WebSockets go through `routeWebSocket` with the same guard. Service workers, downloads, popups (single tab, reported to the agent as `popup_blocked`) and dialogs are blocked or dismissed.
+- An action waits for policy decisions and main-frame navigations, and at most 2s for sub-resources it triggered, so a long poll cannot stall later tool calls.
 - Snapshots: input values never returned, text capped at 8000 chars, password and cookie values and card-number patterns scrubbed, instruction-like text flagged (advisory), output labelled untrusted.
-- Login refuses to type unless the page is on the site's own origin.
+- Login refuses to type unless the page is on the site's own origin. Playwright errors quote typed values, so sign-in errors are reduced to the name of the failed step before logging.
+- A sign-in that fails or times out returns `login_failed` and closes the session, because the site may have accepted the password anyway.
+- If Chromium exits, the worker process exits too and Docker restarts it.

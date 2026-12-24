@@ -40,7 +40,7 @@ switch (command) {
   }
   case 'agent-disable':
     // The broker ends the agent's live sessions on its next sweep.
-    db.prepare('UPDATE agents SET disabled = 1 WHERE name = ?').run(need(positionals[0], '<name>'))
+    if (db.prepare('UPDATE agents SET disabled = 1 WHERE name = ?').run(need(positionals[0], '<name>')).changes === 0) fail(`Unknown agent ${positionals[0]}`)
     break
   case 'account-add': {
     const id = need(positionals[0], '<account-id>')
@@ -107,7 +107,9 @@ switch (command) {
   }
   case 'revoke-grant':
     // The broker revokes sessions signed in through this grant on the next tool call or sweep.
-    db.prepare('DELETE FROM grants WHERE agent_id = (SELECT id FROM agents WHERE name = ?) AND account_id = ?').run(need(positionals[0], '<agent>'), need(positionals[1], '<account-id>'))
+    if (db.prepare('DELETE FROM grants WHERE agent_id = (SELECT id FROM agents WHERE name = ?) AND account_id = ?').run(need(positionals[0], '<agent>'), need(positionals[1], '<account-id>')).changes === 0) {
+      fail(`No grant to revoke: ${positionals[0]} has no access to ${positionals[1]}`)
+    }
     break
   case 'pubkeys':
     console.log(JSON.stringify({ signing: identity.signing.publicKey, sealing: identity.sealing.publicKey }))
@@ -123,7 +125,7 @@ switch (command) {
     console.log(JSON.stringify(Object.fromEntries([...sites.values()].map((site) => [site.id, site.origin]))))
     break
   case 'accounts':
-    console.table(db.prepare('SELECT id, site_id, label, max_session_minutes FROM accounts').all())
+    printRows(db.prepare(`SELECT id, site_id, ${values.json ? 'username, ' : ''}label, max_session_minutes FROM accounts`).all())
     break
   case 'sessions':
     console.table(db.prepare('SELECT id, site_id, account_id, state, datetime(expires_at / 1000, \'unixepoch\') AS expires FROM sessions ORDER BY created_at DESC LIMIT 20').all())
@@ -145,6 +147,6 @@ switch (command) {
     console.log(`Commands: agent-add <name> | agent-disable <name> | account-add <id> --site --username [--label] [--max-minutes]
           account-remove <id> | grant <agent> <account> [--transactions] [--approval prompt|chat|auto] | revoke-grant <agent> <account>
           grants [--json] | chat-telegram --chat-id <id> | chat-discord --user-id <id> [--channel-id <id>] (bot token on stdin)
-          pubkeys | pair-helper (PEM on stdin) | sites | accounts | sessions | audit [--event] [--limit] [--json] | audit-prune --days <n>`)
+          pubkeys | pair-helper (PEM on stdin) | sites | accounts [--json] | sessions | audit [--event] [--limit] [--json] | audit-prune --days <n>`)
 }
 db.close()

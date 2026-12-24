@@ -20,7 +20,9 @@ final class HTTPServer {
         parameters.requiredInterfaceType = .loopback
         parameters.allowLocalEndpointReuse = true
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw HelperError.usage("invalid port") }
-        listener = try NWListener(using: parameters, on: nwPort)
+        // Without an explicit address the socket binds every interface and only filters connections afterwards.
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: nwPort)
+        listener = try NWListener(using: parameters)
         self.handler = handler
     }
 
@@ -69,7 +71,7 @@ final class HTTPServer {
         }
         let length = Int(headers["content-length"] ?? "0") ?? 0
         let body = buffer[split.upperBound...]
-        guard body.count >= length else { return nil }
+        guard length >= 0, body.count >= length else { return nil } // prefix() traps on a negative length
         return HTTPRequest(method: String(start[0]), path: String(start[1]), headers: headers, body: Data(body.prefix(length)))
     }
 }

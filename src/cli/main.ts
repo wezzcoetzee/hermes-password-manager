@@ -51,6 +51,9 @@ function siteOrigin(siteId: string): string {
   return origin
 }
 
+const findAccount = (id: string) =>
+  (JSON.parse(admin(['accounts', '--json'])) as { id: string; site_id: string; username: string }[]).find((a) => a.id === id)
+
 /**
  * The helper keeps its own per-account flag, so a chat or auto grant in the broker alone never
  * releases a password without a prompt. Turning it on asks for confirmation in the helper's UI.
@@ -88,6 +91,8 @@ switch (command) {
     const id = positionals[0]
     if (!id || typeof values.site !== 'string') throw new Error('Usage: agentvault credential add <account-id> --site <site-id> [--username <u>] [--label <l>]')
     const origin = siteOrigin(values.site)
+    // Enrolling overwrites the Keychain item, so a reused id would destroy the existing password.
+    if (findAccount(id)) throw new Error(`Account ${id} already exists. Use: agentvault credential rotate ${id} --site ${values.site}`)
     // The helper collects the password in its own trusted UI and stores it in the Keychain.
     const enrolled = JSON.parse(helper(['enroll', '--account', id, '--origin', origin, ...optional('--username', values.username)])) as { username: string }
     admin(['account-add', id, '--site', values.site, '--username', enrolled.username, ...optional('--label', values.label)])
@@ -97,7 +102,12 @@ switch (command) {
   case 'credential rotate': {
     const id = positionals[0]
     if (!id || typeof values.site !== 'string') throw new Error('Usage: agentvault credential rotate <account-id> --site <site-id>')
-    helper(['enroll', '--account', id, '--origin', siteOrigin(values.site), ...optional('--username', values.username)])
+    const account = findAccount(id)
+    if (!account) throw new Error(`Unknown account ${id}. Use: agentvault credential add ${id} --site ${values.site}`)
+    if (account.site_id !== values.site) throw new Error(`Account ${id} belongs to site ${account.site_id}, not ${values.site}`)
+    const enrolled = JSON.parse(helper(['enroll', '--account', id, '--origin', siteOrigin(values.site), '--username', account.username])) as { username: string }
+    // The helper refuses a login whose username differs from the broker's record.
+    if (enrolled.username !== account.username) throw new Error(`Saved, but the username does not match the account, so logins will be denied. Rotate again and keep the username, or remove ${id} and add it again.`)
     // Re-enrolling clears the helper's unattended flag; chat and auto grants would otherwise prompt twice.
     if (unattendedNeeded(id)) setUnattended(id, true)
     console.log(`Rotated ${id}`)

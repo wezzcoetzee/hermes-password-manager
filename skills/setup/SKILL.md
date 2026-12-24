@@ -22,7 +22,7 @@ Check, do not install without asking:
 |---|---|
 | macOS (Keychain helper) | `uname` is `Darwin`. On Linux, stop and point to the dev quick start in [README.md](../../README.md#quick-start-linux-dev) (fake credentials only) |
 | Node 24+ | `node --version` |
-| pnpm | `corepack pnpm --version` (the installer enables corepack) |
+| pnpm | none needed; the installer runs the pinned version through `npx` |
 | Docker Desktop running | `docker info`; suggest enabling "Start Docker Desktop when you sign in" |
 | Swift 5.9+ | `swift --version`; otherwise `xcode-select --install` |
 | Hermes (optional) | `command -v hermes` |
@@ -91,7 +91,7 @@ Confirm with `agentvault grants` that the mode and transactions flag are what th
 | Containers | `agentvault status` | broker and browser-worker running; agent token present |
 | Broker | `curl -fsS http://127.0.0.1:7800/healthz` | `{"ok":true}` |
 | Helper | `launchctl print gui/$(id -u)/dev.agentvault.helper \| grep state` and `lsof -nP -iTCP:47800 -sTCP:LISTEN` | running, listening |
-| Accounts | `agentvault accounts` | the enrolled account, masked username |
+| Accounts | `agentvault accounts` | the enrolled account |
 | Test login | below | `authenticated` |
 
 Test login against the mock shop, with approval: start it with `docker compose --profile dev up -d mock-shop`, enroll a **fake** account (`agentvault credential add demo --site test-shop`; the user types the fake `TEST_USER` from [`mock-shop/shop.ts`](../../mock-shop/shop.ts) into the dialog), `agentvault grant demo --approval <mode chosen in 4.2>`, then from the agent call `browser_navigate` to `http://mock-shop:4000/login`, `request_login` for `demo` (the user approves on the Mac, taps Approve in Telegram, reacts ✅ in Discord (in the DM, or on the prompt that mentions them in the channel), or nothing for `auto`), and `get_session_status`. For `chat`, a timeout returns `approval_unavailable`; check the bot token, and on Discord that the bot shares a server with the user and may DM them, or in channel mode that Hermes' bot can post and react in that channel. Finish with `revoke_session`. Afterwards offer to remove it: `agentvault credential remove demo` and `docker compose --profile dev stop mock-shop`.

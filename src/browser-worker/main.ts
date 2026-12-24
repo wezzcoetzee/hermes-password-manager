@@ -5,7 +5,16 @@ import { createWorker } from './worker.ts'
 
 const log = createLogger('browser-worker')
 const token = readFileSync(process.env.WORKER_TOKEN_FILE ?? '/run/secrets/worker_token', 'utf8').trim()
-const worker = await createWorker({ token, brokerInternalUrl: process.env.BROKER_INTERNAL_URL ?? 'http://broker:7801', log })
+const worker = await createWorker({
+  token,
+  brokerInternalUrl: process.env.BROKER_INTERNAL_URL ?? 'http://broker:7801',
+  log,
+  // Without Chromium every call fails, so exit and let Docker restart the container.
+  onBrowserLost() {
+    log.fatal('Chromium exited unexpectedly')
+    process.exit(1)
+  },
+})
 const port = await listen(worker.server, Number(process.env.PORT ?? 7900), '0.0.0.0')
 log.info({ port }, 'browser worker listening')
 

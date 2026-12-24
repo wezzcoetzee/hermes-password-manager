@@ -1,14 +1,76 @@
 # AgentVault
 
-Self-hosted credential broker and controlled browser for the Hermes AI agent. Hermes asks to sign in to a site; you approve in a native macOS prompt (with Touch ID), or per grant in Telegram, Discord or automatically; a sandboxed browser types the password so the agent never sees it. Purchases are blocked at the network layer until you approve the exact order.
+**Your agent clicked "Place order". AgentVault blocked it.**
 
-**Status: MVP.** The Swift helper in `native/AgentVaultHelper/` has been built on macOS, paired with the broker and used for a fake-account login (Keychain storage, approval prompt and loopback server). Its protocol crypto (`Crypto.swift`) is also verified against the broker by `scripts/verify-crypto-interop.sh`. Denial, purchase approval, Touch ID and replay rejection have not been exercised by hand yet. Everything else (broker, browser worker, MCP adapter, dev helper) is covered by tests against a Node dev helper that implements the same protocol. See [docs/security-limitations.md](docs/security-limitations.md).
+AgentVault signs AI agents in to websites without showing them the password, and holds every purchase until you approve that exact order. It runs on your own machine, for [Hermes](#hermes-config) or any other MCP client.
+
+```diff
+  browser_click  "Place order"
+- blocked        no_valid_approval
+
+  request_transaction_approval
+  ABC Classic Pant, Black / 32     128.00
+  Shipping                           5.00
+  Total                        133.00 GBP
+! you            Touch ID on your Mac
++ approved       works once, for 2 minutes
+
+  browser_click  "Place order"
++ submitted      Order confirmed
+```
+
+<p align="center">
+  <img src="docs/assets/approve-login.png" width="300" alt="macOS prompt: hermes wants to sign in, with the website, account and session length, and Deny and Approve once buttons">
+  <img src="docs/assets/approve-purchase.png" width="300" alt="macOS prompt: hermes wants to place an order, with the total, delivery address, payment method and product, and Deny and Approve purchase buttons">
+</p>
+<p align="center"><sub>The real prompts, from a run against the bundled test shop. Deny is the default button, and approving needs Touch ID or your Mac password.</sub></p>
+
+## Who can see and do what
+
+| | Your agent | AgentVault | You |
+|---|---|---|---|
+| **Password** | Never | Only during sign-in | Stored in your macOS Keychain |
+| **Session cookies** | Never | In memory, until the session ends | Can end a session at any time |
+| **Page text** | Yes, with known secrets redacted | Yes | Can audit every action |
+| **Signing in** | Has to ask | Types the password itself | Approve on your Mac, in Telegram or Discord, or let it through, per account |
+| **Placing an order** | Blocked | Checks it is the order you approved | Approve each one on your Mac |
+
+## What it does not protect against
+
+- **An agent that can run commands as you.** With a terminal and Docker access under your macOS user, it can reach the broker directly. The Mac prompts still stand in its way, except for accounts you set to approve in chat or automatically.
+- **Shops nobody has reviewed.** Buying works only on sites with a reviewed checkout adapter. Elsewhere, AgentVault blocks requests that look like a checkout and you finish the order yourself, but that check is a best guess.
+- **Bot checks, CAPTCHAs and 2FA.** It does not get past them.
+
+This is an MVP. The whole flow has been run on a real Mac against the bundled test shop, but **no real shopping site has been tested yet**. Start with an account you could afford to lose, and read the [security limitations](docs/security-limitations.md).
+
+## Try it with fake money
+
+Runs the full purchase in Docker against the bundled test shop. No Mac, Keychain or real account needed, just Docker, Node 24 and pnpm.
+
+```bash
+git clone https://github.com/wezzcoetzee/hermes-password-manager.git && cd hermes-password-manager
+pnpm install
+mkdir -p secrets && openssl rand -hex 32 > secrets/worker_token
+pnpm test:docker                     # signs in, gets blocked, gets approved, buys
+docker compose --profile dev down -v # clean up
+```
+
+## Install on your Mac
+
+You need Docker Desktop or OrbStack, Node 24 or newer, and the Xcode Command Line Tools. Or point your agent at [skills/setup/SKILL.md](skills/setup/SKILL.md) and let it walk you through.
+
+```bash
+scripts/install.sh                                   # builds the helper, starts Docker services, pairs them, connects Hermes
+export PATH="$HOME/.agentvault/bin:$PATH"
+agentvault credential add my-account --site <site>   # you type the password into a Mac window
+agentvault grant my-account                          # add --transactions to let the agent ask to buy
+```
+
+`<site>` is the `id` of a file in `sites/`. Only `test-shop` ships, so [add an adapter](docs/operations.md#adding-a-site-adapter) for each real site. To approve sign-ins from your phone, set up [Telegram or Discord](docs/operations.md#login-approval-modes). Every command is in the [CLI reference](docs/operations.md#cli-reference).
 
 ## How it works
 
 ![How AgentVault signs an agent in](docs/assets/how-it-works.svg)
-
-## Architecture
 
 ```mermaid
 flowchart LR
@@ -30,40 +92,45 @@ flowchart LR
 - Passwords live in the macOS Keychain, owned by the helper. They leave it only after you approve, sealed to the broker's key, and go straight into the browser worker's login form.
 - Details: [docs/architecture.md](docs/architecture.md), [docs/threat-model.md](docs/threat-model.md).
 
-## Layout
+## MCP tools
 
+Hermes registers these as `mcp_agentvault_<tool>`.
+
+| Tool | Purpose |
+|---|---|
+| `list_accounts` | Accounts this agent may log in to (masked usernames, never secrets) |
+| `browser_navigate` | Open an allowlisted URL; omit `sessionId` to start a session |
+| `request_login` | Ask the user to approve a login (native prompt, Telegram or Discord, or pre-approved, per grant); blocks until decided |
+| `get_session_status` | `anonymous`, `authenticated`, `expired`, `revoked`, `terminated` |
+| `revoke_session` | End a session and discard its cookies |
+| `browser_snapshot` | Page text plus numbered element refs (marked untrusted) |
+| `browser_click` | Click by ref; order submission blocked without approval |
+| `browser_fill` | Type into an input by ref |
+| `browser_select` | Choose a `<select>` option by label |
+| `browser_scroll` | Scroll up or down |
+| `browser_back` | History back |
+| `browser_wait` | Wait for load or text |
+| `browser_screenshot` | Viewport PNG with inputs masked; only on sites with `screenshots: true` |
+| `request_transaction_approval` | Read the order summary from checkout and ask the user to approve; single use, 2 min |
+| `get_transaction_status` | Status of an approval |
+
+## Hermes config
+
+In `~/.hermes/config.yaml` (also in `hermes/config.example.yaml`):
+
+```yaml
+mcp_servers:
+  agentvault:
+    command: /usr/local/bin/node   # absolute path; Hermes filters PATH for stdio servers
+    args: ["/Users/<you>/agentvault/src/mcp-adapter/main.ts"]
+    env:
+      AGENTVAULT_BROKER_URL: "http://127.0.0.1:7800"
+      AGENTVAULT_TOKEN_FILE: "/Users/<you>/.agentvault/agent-token"
+    timeout: 320          # a chat approval plus a native prompt can take up to 295s
+    connect_timeout: 30
 ```
-src/broker/         policy core, agent API (:7800), worker-facing API (:7801), SQLite, admin commands
-src/browser-worker/ Playwright sessions, network guard, snapshot, scrubbing
-src/mcp-adapter/    stdio MCP server for Hermes
-src/dev-helper/     Node stand-in for the native helper (Linux dev and CI only)
-src/cli/            host-side `agentvault` CLI
-src/shared/         tool schemas, site schema, helper/worker protocols, crypto
-native/AgentVaultHelper/  Swift helper (SwiftPM): pair | enroll | delete | serve
-sites/              reviewed site adapters (JSON)
-migrations/         SQLite schema
-mock-shop/          local shop used by tests
-docker/ docker-compose.yml   broker and worker images, stack definition
-scripts/            install.sh, start.sh, stop.sh, launchd/dev.agentvault.helper.plist
-hermes/             config.example.yaml, SKILL.md (installed to ~/.hermes/skills/agentvault)
-test/               unit, e2e (real Chromium), docker smoke
-skills/setup/       agent-guided install skill
-docs/               architecture, ADRs, research, threat model, limitations, operations
-```
 
-## Quick start (macOS)
-
-Prerequisites: Docker Desktop, Node 24, Xcode Command Line Tools (Swift 5.9+), Hermes Desktop.
-
-To have an agent walk you through it, point it at [skills/setup/SKILL.md](skills/setup/SKILL.md).
-
-```bash
-scripts/install.sh                           # builds the helper, starts the stack, pairs keys, creates the agent token
-agentvault credential add lululemon --site <site>   # password is typed into the native helper UI
-agentvault grant lululemon                   # add --transactions to allow purchase approval requests
-```
-
-`<site>` is the `id` of a file in `sites/`. Only `test-shop` ships; add real sites per [docs/operations.md](docs/operations.md#adding-a-site-adapter). Every command is listed in the [CLI reference](docs/operations.md#cli-reference). The installer registers the MCP server with `hermes mcp add` (or prints the config below if the `hermes` CLI is missing) and installs the Hermes skill.
+Keep `timeout` at 300 or more: the adapter allows 295s for `request_login` and `request_transaction_approval` (`APPROVAL_TOOL_TIMEOUT_MS` in `src/shared/tools.ts`).
 
 ## Quick start (Linux dev)
 
@@ -88,66 +155,6 @@ HELPER_BIND=172.17.0.1 node src/dev-helper/main.ts serve   # docker bridge gatew
 
 The dev helper listens on `127.0.0.1` by default, which containers on Linux cannot reach. Bind it to the Docker bridge gateway (`docker network inspect bridge`), not `0.0.0.0`. On hosts with `ufw`, container-to-host traffic may still be blocked. `pnpm test:docker` avoids this by running the helper in a container.
 
-## MCP tools
-
-Hermes registers these as `mcp_agentvault_<tool>`.
-
-| Tool | Purpose |
-|---|---|
-| `list_accounts` | Accounts this agent may log in to (masked usernames, never secrets) |
-| `browser_navigate` | Open an allowlisted URL; omit `sessionId` to start a session |
-| `request_login` | Ask the user to approve a login (native prompt, Telegram or Discord, or pre-approved, per grant); blocks until decided |
-| `get_session_status` | `anonymous`, `authenticated`, `expired`, `revoked`, `terminated` |
-| `revoke_session` | End a session and discard its cookies |
-| `browser_snapshot` | Page text plus numbered element refs (marked untrusted) |
-| `browser_click` | Click by ref; order submission blocked without approval |
-| `browser_fill` | Type into an input by ref |
-| `browser_select` | Choose a `<select>` option by label |
-| `browser_scroll` | Scroll up or down |
-| `browser_back` | History back |
-| `browser_wait` | Wait for load or text |
-| `browser_screenshot` | Viewport PNG with inputs masked; only on sites with `screenshots: true` |
-| `request_transaction_approval` | Read the order summary from checkout and ask the user to approve; single use, 2 min |
-| `get_transaction_status` | Status of an approval |
-
-## CLI reference
-
-`agentvault` (`src/cli/main.ts`, also `node src/cli/main.ts`). Admin commands run inside the broker container via `docker compose exec`, so run it from the repo checkout.
-
-| Command | Effect |
-|---|---|
-| `agent add [name]` | Create an agent (default `hermes`), write its token to `~/.agentvault/agent-token` (0600) |
-| `pair` | Exchange public keys between broker and helper |
-| `credential add <id> --site <site> [--username u] [--label l]` | Enroll: helper collects the password, then the broker records the account |
-| `credential rotate <id> --site <site>` | Replace the stored password |
-| `credential remove <id>` | Delete from Keychain and broker |
-| `grant <id> [--transactions] [--approval prompt\|chat\|auto] [--agent name]` | Let an agent use an account; choose who approves its logins ([modes](docs/operations.md#login-approval-modes)) |
-| `revoke <id> [--agent name]` | Remove that grant |
-| `chat telegram --chat-id <id>` | Set up AgentVault's own Telegram bot for `chat` approvals |
-| `chat discord --user-id <id> [--channel-id <id>]` | Or Discord: a DM from its own bot, or a post in a channel, where Hermes' bot can be reused; the provider set up last is used |
-| `audit [--event e] [--limit n] [--json]` | Show audit events |
-| `sessions`, `accounts`, `grants`, `status` | Inspect state |
-
-Environment: `AGENTVAULT_HOME` (default `~/.agentvault`), `AGENTVAULT_HELPER` (helper command; default is the installed app binary).
-
-## Hermes config
-
-In `~/.hermes/config.yaml` (also in `hermes/config.example.yaml`):
-
-```yaml
-mcp_servers:
-  agentvault:
-    command: /usr/local/bin/node   # absolute path; Hermes filters PATH for stdio servers
-    args: ["/Users/<you>/agentvault/src/mcp-adapter/main.ts"]
-    env:
-      AGENTVAULT_BROKER_URL: "http://127.0.0.1:7800"
-      AGENTVAULT_TOKEN_FILE: "/Users/<you>/.agentvault/agent-token"
-    timeout: 320          # a chat approval plus a native prompt can take up to 295s
-    connect_timeout: 30
-```
-
-Keep `timeout` at 300 or more: the adapter allows 295s for `request_login` and `request_transaction_approval` (`APPROVAL_TOOL_TIMEOUT_MS` in `src/shared/tools.ts`).
-
 ## Testing
 
 | Command | What it covers |
@@ -159,6 +166,27 @@ Keep `timeout` at 300 or more: the adapter allows 295s for `request_login` and `
 | `pnpm typecheck`, `pnpm lint` | `tsc --noEmit`, eslint |
 
 Only the interop script touches Swift code; the AppKit, Keychain and LocalAuthentication parts need a Mac.
+
+## Layout
+
+```
+src/broker/         policy core, agent API (:7800), worker-facing API (:7801), SQLite, admin commands
+src/browser-worker/ Playwright sessions, network guard, snapshot, scrubbing
+src/mcp-adapter/    stdio MCP server for Hermes
+src/dev-helper/     Node stand-in for the native helper (Linux dev and CI only)
+src/cli/            host-side `agentvault` CLI
+src/shared/         tool schemas, site schema, helper/worker protocols, crypto
+native/AgentVaultHelper/  Swift helper (SwiftPM): pair | enroll | delete | serve
+sites/              reviewed site adapters (JSON)
+migrations/         SQLite schema
+mock-shop/          local shop used by tests
+docker/ docker-compose.yml   broker and worker images, stack definition
+scripts/            install.sh, start.sh, stop.sh, launchd/dev.agentvault.helper.plist
+hermes/             config.example.yaml, SKILL.md (installed to ~/.hermes/skills/agentvault)
+test/               unit, e2e (real Chromium), docker smoke
+skills/setup/       agent-guided install skill
+docs/               architecture, ADRs, research, threat model, limitations, operations
+```
 
 ## Docs
 

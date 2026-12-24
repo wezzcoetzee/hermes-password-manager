@@ -78,6 +78,21 @@ enum Approval {
         return ok
     }
 
+    /// AppKit routes Cmd+V and friends through the main menu, and an accessory app has none by default,
+    /// so without this pasting a password silently does nothing.
+    static func editMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let item = NSMenuItem()
+        item.submenu = edit
+        let menu = NSMenu()
+        menu.addItem(item)
+        return menu
+    }
+
     /// Enrollment form. Runs on the main thread from the CLI.
     static func credentialForm(origin: String, account: String, username: String?) -> (username: String, password: String)? {
         let alert = NSAlert()
@@ -95,6 +110,7 @@ enum Approval {
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = username == nil ? userField : passwordField
+        NSApp.mainMenu = editMenu()
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn,
               !userField.stringValue.isEmpty, !passwordField.stringValue.isEmpty else { return nil }
