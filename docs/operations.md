@@ -22,7 +22,7 @@ Prerequisites: Docker Desktop, Node 24, Xcode CLT (Swift 5.9+). The script is ex
 | `credential rotate <id> --site <site>` | Replaces the stored password through the same helper prompt. Keep the username as shown: the helper denies logins if it differs from the broker record. The broker record and grants stay as they are |
 | `credential remove <id>` | Deletes the Keychain item and the broker account. The broker revokes sessions signed in to it within 15s |
 | `accounts` | Lists saved accounts: id, site, label and maximum session length. Passwords are never shown, since only the Keychain holds them |
-| `grant <id> [--transactions] [--approval prompt\|chat\|auto] [--agent name]` | Lets an agent (default `hermes`) use an account. `--transactions` allows purchase approval requests. Approval modes are described [below](#login-approval-modes). Running it again updates the grant |
+| `grant <id> [--transactions] [--approval prompt\|chat\|auto] [--agent name]` | Lets an agent (default `hermes`) use an account. Logins default to `chat` once a chat bot is set up, otherwise `prompt`. `--transactions` allows purchase approval requests. Approval modes are described [below](#login-approval-modes). Running it again updates the grant |
 | `revoke <id> [--agent name]` | Removes the grant. The broker revokes that agent's sessions signed in to the account within 15s. Clears the helper's unattended flag unless another agent still has a `chat` or `auto` grant for the account |
 | `grants [--json]` | Lists each grant's agent, account, transaction right and approval mode |
 | `chat telegram --chat-id <id>` | Sets up [Telegram approvals](#set-up-telegram-approval) |
@@ -50,7 +50,8 @@ Check: `agentvault status` (compose state and token presence).
 
 | Situation | Behaviour |
 |---|---|
-| Mac locked or no GUI session | Helper cannot prompt: login and purchase requests return `approval_unavailable` / denial. `chat` and `auto` logins on unattended accounts skip the prompt, but may still fail while locked (unverified, see [limitations](security-limitations.md)). Existing sessions keep working until they expire |
+| Mac locked or no GUI session | Helper cannot prompt: login and purchase requests return `approval_unavailable` / denial. `chat` and `auto` logins on unattended accounts skip the prompt and work while the screen is locked, but not when logged out. Existing sessions keep working until they expire |
+| Mac asleep or off | Nothing works; the passwords and broker are on that Mac. Use a Mac that stays awake. After a reboot, sign in once so the helper and Docker start |
 | Chat provider unreachable, bot not set up, or no tap or reaction within 120s | `chat` grants return `approval_unavailable`; nothing is approved. Check `agentvault audit --event login_approval` and the bot token. On Discord, also check the bot shares a server with you and may DM you, or in channel mode that it can post and react in that channel |
 | Helper not running | `helper_unavailable` (503); nothing is approved |
 | Sign-in fails or times out | `login_failed`; the session is closed and the agent opens a new one. `docker compose logs browser-worker` names the step that failed |
@@ -73,15 +74,17 @@ Event names: `agent_auth`, `policy_violation`, `session_created`, `session_expir
 
 ## Login approval modes
 
-Each grant chooses who approves its logins. Purchases always use the native prompt. See [ADR 0007](adr/0007-configurable-login-approval.md), [ADR 0008](adr/0008-discord-chat-approval.md) and [ADR 0009](adr/0009-discord-shared-bot-channel.md).
+Each grant chooses who approves its logins. Purchases always use the native prompt. See [ADR 0007](adr/0007-configurable-login-approval.md), [ADR 0008](adr/0008-discord-chat-approval.md), [ADR 0009](adr/0009-discord-shared-bot-channel.md) and [ADR 0010](adr/0010-chat-approval-by-default.md).
+
+Without `--approval`, `agentvault grant <id>` uses `chat` if a chat bot is set up and `prompt` if not. Running it again on an existing grant applies the same rule, so pass `--approval` to keep another mode, and `--transactions` to keep purchases.
 
 | Mode | Command | Who approves |
 |---|---|---|
-| `prompt` (default) | `agentvault grant <id>` | Native prompt and Touch ID on the Mac |
+| `prompt` | `agentvault grant <id> --approval prompt` | Native prompt and Touch ID on the Mac |
 | `chat` | `agentvault grant <id> --approval chat` | You, by tapping Approve once in Telegram or reacting ✅ in Discord within 120s |
 | `auto` | `agentvault grant <id> --approval auto` | Nobody; the login is audited as `auto_approved` |
 
-`chat` and `auto` first ask the helper to mark the account unattended, with a native confirmation and Touch ID. Without that flag the helper still prompts. The flag belongs to the account, not the grant. Setting a grant back to `prompt` (with or without `--approval prompt`) or revoking it clears the flag once no agent has a `chat` or `auto` grant left on that account. Re-enrolling a credential clears it in the helper, so `credential rotate` asks to set it again when such a grant exists. On a `chat` grant without the flag, the native prompt follows the chat approval; rerun `agentvault grant <id> --approval chat` to set it again.
+`chat` and `auto` first ask the helper to mark the account unattended, with a native confirmation and Touch ID. Without that flag the helper still prompts. The flag belongs to the account, not the grant. Setting a grant back with `--approval prompt` or revoking it clears the flag once no agent has a `chat` or `auto` grant left on that account. Re-enrolling a credential clears it in the helper, so `credential rotate` asks to set it again when such a grant exists. On a `chat` grant without the flag, the native prompt follows the chat approval; rerun `agentvault grant <id> --approval chat` to set it again.
 
 ### Set up Telegram approval
 

@@ -99,7 +99,7 @@ Denied or `unavailable` (no GUI, locked, timeout) answers return `denied` or `ap
 
 ### Login approval modes
 
-The sequence above is the default `prompt` grant. A grant can instead be `chat` or `auto` ([ADR 0007](adr/0007-configurable-login-approval.md)). The broker then decides consent itself and asks the helper with `unattended: true`. The helper skips its prompt only if the account also has its own `unattended` flag; otherwise it prompts as above.
+The sequence above is a `prompt` grant. A grant can instead be `chat`, the default once a chat bot is set up, or `auto` ([ADR 0007](adr/0007-configurable-login-approval.md), [ADR 0010](adr/0010-chat-approval-by-default.md)). The broker then decides consent itself and asks the helper with `unattended: true`. The helper skips its prompt only if the account also has its own `unattended` flag; otherwise it prompts as above.
 
 ```mermaid
 sequenceDiagram

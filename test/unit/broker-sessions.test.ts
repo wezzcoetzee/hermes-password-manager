@@ -8,6 +8,7 @@ import { createAudit } from '../../src/broker/audit.ts'
 import { openDb, type Db } from '../../src/broker/db.ts'
 import { createBroker, type Broker } from '../../src/broker/service.ts'
 import { loadSites } from '../../src/shared/sites.ts'
+import { DISCORD_TOKEN, OWNER_DISCORD_ID } from '../fake-discord.ts'
 
 const root = join(import.meta.dirname, '../..')
 const agent = { id: 'agt', name: 'hermes' }
@@ -58,6 +59,14 @@ it('a first navigation that fails frees its browser slot', async () => {
   await expect(open()).rejects.toThrow('site down')
   expect(states()).toEqual(['revoked'])
   expect(worker.close).toHaveBeenCalledOnce()
+})
+
+it('new grants default to chat approval once a chat bot is set up', () => {
+  const env = { ...process.env, DATA_DIR: mkdtempSync(join(tmpdir(), 'agentvault-')) }
+  const admin = (args: string[], input?: string) => execFileSync(process.execPath, ['src/broker/admin.ts', ...args], { cwd: root, env, input, encoding: 'utf8' }).trim()
+  expect(admin(['default-approval'])).toBe('prompt')
+  admin(['chat-discord', '--user-id', OWNER_DISCORD_ID], DISCORD_TOKEN)
+  expect(admin(['default-approval'])).toBe('chat')
 })
 
 it.each([['revoke-grant', 'hermes', 'typo'], ['agent-disable', 'typo']])('admin %s fails loudly when it matched nothing', (...args) => {

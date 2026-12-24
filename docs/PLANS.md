@@ -4,7 +4,7 @@ As of 2026-10-23, the repository contains an MVP and documented validation gaps.
 
 ## Validation still needed
 
-1. Exercise `auto` grants and unattended release with a locked screen on macOS.
+1. Exercise an `auto` grant end to end on macOS.
 2. Run a dedicated low-risk real-site pilot following [operations](operations.md#phase-6-real-site-pilot).
 3. Evaluate security gaps recorded in the [debt tracker](exec-plans/tech-debt-tracker.md) before broader use.
 

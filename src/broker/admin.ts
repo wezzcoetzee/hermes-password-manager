@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import { opaqueId, sha256 } from '../shared/ids.ts'
 import { CHAT_PROVIDER_SETTING, DISCORD_CHANNEL_SETTING, DISCORD_TOKEN_SETTING, DISCORD_USER_SETTING, HELPER_KEY_SETTING, TELEGRAM_CHAT_SETTING, TELEGRAM_TOKEN_SETTING, openBrokerState } from './config.ts'
 import { APPROVAL_MODES, isApprovalMode } from '../shared/approval.ts'
-import { deleteSetting, setSetting } from './db.ts'
+import { deleteSetting, getSetting, setSetting } from './db.ts'
 
 const [command = 'help', ...rest] = process.argv.slice(2)
 const { values, positionals } = parseArgs({
@@ -76,6 +76,9 @@ switch (command) {
       .run(agent?.id ?? '', accountId, values.transactions ? 1 : 0, approval)
     break
   }
+  case 'default-approval':
+    console.log(getSetting(db, DISCORD_TOKEN_SETTING) || getSetting(db, TELEGRAM_TOKEN_SETTING) ? 'chat' : 'prompt')
+    break
   case 'grants':
     printRows(db.prepare('SELECT ag.name AS agent, g.account_id, g.allow_transactions, g.approval FROM grants g JOIN agents ag ON ag.id = g.agent_id ORDER BY ag.name, g.account_id').all())
     break
@@ -146,7 +149,7 @@ switch (command) {
   default:
     console.log(`Commands: agent-add <name> | agent-disable <name> | account-add <id> --site --username [--label] [--max-minutes]
           account-remove <id> | grant <agent> <account> [--transactions] [--approval prompt|chat|auto] | revoke-grant <agent> <account>
-          grants [--json] | chat-telegram --chat-id <id> | chat-discord --user-id <id> [--channel-id <id>] (bot token on stdin)
+          grants [--json] | default-approval | chat-telegram --chat-id <id> | chat-discord --user-id <id> [--channel-id <id>] (bot token on stdin)
           pubkeys | pair-helper (PEM on stdin) | sites | accounts [--json] | sessions | audit [--event] [--limit] [--json] | audit-prune --days <n>`)
 }
 db.close()

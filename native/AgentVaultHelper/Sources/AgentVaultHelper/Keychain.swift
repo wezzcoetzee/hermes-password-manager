@@ -25,7 +25,7 @@ enum Keychain {
         var attributes: [String: Any] = [
             kSecValueData as String: secret,
             kSecAttrLabel as String: label,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, // never synced, unreadable while locked
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly, // the login keychain ignores this; items stay readable while the screen is locked
         ]
         if let metadata { attributes[kSecAttrGeneric as String] = metadata }
         let query = base(service: service, account: account)
