@@ -48,7 +48,12 @@ codesign --force --sign "${AGENTVAULT_SIGN_IDENTITY:--}" "$app"
 say "Starting Docker services"
 (cd "$root" && docker compose up -d --build --wait)
 
-if [[ ! -s "$home/agent-token" ]]; then
+# A token file can outlive the broker it was made for, so ask the broker. The header goes over stdin to stay out of `ps`.
+token_works() {
+  [[ -s "$home/agent-token" ]] && printf 'header = "Authorization: Bearer %s"\n' "$(cat "$home/agent-token")" \
+    | curl -fsS -o /dev/null -X POST --config - http://127.0.0.1:7800/v1/tools/list_accounts 2>/dev/null
+}
+if ! token_works; then
   say "Creating the hermes agent identity"
   (cd "$root" && AGENTVAULT_HELPER="$helper_bin" node src/cli/main.ts agent add hermes)
 fi

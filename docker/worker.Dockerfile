@@ -2,9 +2,9 @@
 FROM mcr.microsoft.com/playwright:v1.64.1-noble
 ENV NODE_ENV=production PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 LOG_LEVEL=info
 WORKDIR /app
-RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --prod --frozen-lockfile && pnpm store prune
+# npx rather than corepack, which newer Node base images no longer include.
+RUN pnpm="npx --yes $(node -p 'require("./package.json").packageManager')" && $pnpm install --prod --frozen-lockfile && $pnpm store prune
 COPY sites ./sites
 COPY src ./src
 USER pwuser
