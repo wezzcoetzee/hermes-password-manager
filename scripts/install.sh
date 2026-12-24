@@ -17,7 +17,8 @@ need swift "Install Xcode Command Line Tools: xcode-select --install"
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' || { echo "Node 24+ required" >&2; exit 1; }
 
 say "Installing Node dependencies"
-(cd "$root" && { corepack enable >/dev/null 2>&1 || true; } && corepack pnpm install --frozen-lockfile)
+# npx rather than corepack, which Node no longer bundles from version 25.
+(cd "$root" && npx --yes "$(node -p 'require("./package.json").packageManager')" install --frozen-lockfile)
 
 say "Creating the broker/worker shared secret"
 umask 077
@@ -73,7 +74,7 @@ node_bin="$(command -v node)"
 if command -v hermes >/dev/null && ! grep -q '^  agentvault:' "$HOME/.hermes/config.yaml" 2>/dev/null; then
   hermes mcp add agentvault --command "$node_bin" --args "$root/src/mcp-adapter/main.ts" \
     --env "AGENTVAULT_BROKER_URL=http://127.0.0.1:7800" --env "AGENTVAULT_TOKEN_FILE=$home/agent-token"
-  hermes config set mcp_servers.agentvault.timeout 200 || true
+  hermes config set mcp_servers.agentvault.timeout 320 || true
 else
   echo "Add this to ~/.hermes/config.yaml (or Hermes Desktop > Settings > MCP):"
   sed -e "s#__NODE__#$node_bin#" -e "s#__ROOT__#$root#" -e "s#__HOME__#$home#" "$root/hermes/config.example.yaml"

@@ -69,7 +69,7 @@ final class HTTPServer {
         }
         let length = Int(headers["content-length"] ?? "0") ?? 0
         let body = buffer[split.upperBound...]
-        guard body.count >= length else { return nil }
+        guard length >= 0, body.count >= length else { return nil } // prefix() traps on a negative length
         return HTTPRequest(method: String(start[0]), path: String(start[1]), headers: headers, body: Data(body.prefix(length)))
     }
 }

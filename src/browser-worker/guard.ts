@@ -11,7 +11,7 @@ const CHECKOUT_LIKE = /(checkout|place[-_]?order|purchase|payment|pay|billing|or
 
 export type Verdict =
   | { allow: true }
-  | { allow: false; reason: 'origin_not_allowed' | 'private_network' | 'scheme_not_allowed' | 'manual_checkout_required' }
+  | { allow: false; reason: 'popup_blocked' | 'origin_not_allowed' | 'private_network' | 'scheme_not_allowed' | 'manual_checkout_required' }
   | { allow: 'transaction' }
 
 /**
@@ -41,15 +41,16 @@ export async function resolvesToPrivate(hostname: string): Promise<boolean> {
   }
 }
 
-/** Lenient servers route /Checkout/Place-Order/;x=1 to /checkout/place-order, so the guard must too. */
+/** Lenient servers route /Checkout;x=1/Place-Order/ to /checkout/place-order, so the guard must too. */
 function normalisePath(pathname: string): string {
-  let path = pathname.split(';')[0] ?? ''
+  const withoutParams = (p: string) => p.replace(/;[^/]*/g, '')
+  let path = withoutParams(pathname) // before decoding, or an encoded slash inside a param would split it
   try {
     path = decodeURIComponent(path)
   } catch {
     // keep the raw path; it still gets matched
   }
-  return path.toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1')
+  return withoutParams(path).toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1')
 }
 
 export function createGuard(site: Site) {

@@ -19,14 +19,15 @@ export function collectSnapshot(refAttr: string): RawSnapshot {
     const style = getComputedStyle(el)
     return el.getClientRects().length > 0 && style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.05
   }
-  const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 4000)
 
   document.querySelectorAll(`[${refAttr}]`).forEach((el) => el.removeAttribute(refAttr))
   const elements: RawElement[] = []
   const candidates = document.querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link], [role=checkbox], [role=option]')
   let n = 0
   for (const el of candidates) {
-    if (!visible(el) || n >= 300) continue
+    if (n >= 300) break
+    if (!visible(el)) continue
     const ref = `e${++n}`
     el.setAttribute(refAttr, ref)
     const html = el as HTMLElement
@@ -37,7 +38,7 @@ export function collectSnapshot(refAttr: string): RawSnapshot {
       role: el.getAttribute('role') ?? el.tagName.toLowerCase(),
       name: clean(el.getAttribute('aria-label') || labels || html.innerText || input.placeholder || (input.type === 'submit' ? input.value : '') || el.getAttribute('name') || el.getAttribute('title')),
     }
-    if (el instanceof HTMLAnchorElement) item.href = el.href.slice(0, 300)
+    if (el instanceof HTMLAnchorElement) item.href = el.href.slice(0, 4000)
     if (el instanceof HTMLInputElement) {
       item.type = el.type
       if (el.type === 'checkbox' || el.type === 'radio') item.checked = el.checked
@@ -52,5 +53,5 @@ export function collectSnapshot(refAttr: string): RawSnapshot {
     if ((el as HTMLButtonElement).disabled) item.disabled = true
     elements.push(item)
   }
-  return { title: document.title.slice(0, 200), url: location.href, text: document.body?.innerText ?? '', elements }
+  return { title: document.title.slice(0, 4000), url: location.href, text: document.body?.innerText ?? '', elements }
 }

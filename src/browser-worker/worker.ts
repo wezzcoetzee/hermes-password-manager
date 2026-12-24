@@ -8,7 +8,7 @@ import {
 } from '../shared/worker-protocol.ts'
 import { BrowserSession } from './session.ts'
 
-export interface WorkerOptions { token: string; brokerInternalUrl: string; log: Logger; maxSessions?: number }
+export interface WorkerOptions { token: string; brokerInternalUrl: string; log: Logger; maxSessions?: number; onBrowserLost?: () => void }
 
 export async function createWorker(options: WorkerOptions) {
   const { token, log, maxSessions = 8 } = options
@@ -17,7 +17,10 @@ export async function createWorker(options: WorkerOptions) {
     // Playwright talks to Chromium over a pipe; no remote debugging port is ever opened.
     args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--no-first-run', '--disable-features=Translate,MediaRouter'],
   })
+  let stopping = false
+  browser.on('disconnected', () => { if (!stopping) options.onBrowserLost?.() })
   const sessions = new Map<string, BrowserSession>()
+  let opening = 0
 
   const consume = (sessionId: string, summaryHash: string) =>
     postJson(`${options.brokerInternalUrl}/internal/transactions/consume`, { sessionId, summaryHash }, { [WORKER_TOKEN_HEADER]: token })
@@ -42,12 +45,17 @@ export async function createWorker(options: WorkerOptions) {
     'POST /sessions/open': async (req, body) => {
       authorize(req)
       const { sessionId, site, expiresAt } = parseWith(openSessionSchema, parseJson(body))
-      if (sessions.size >= maxSessions) throw new HttpError(429, 'too_many_sessions', 'Too many concurrent sessions')
-      const session = await BrowserSession.open(browser, sessionId, site, expiresAt, consume, log, () => {
-        log.info({ sessionId }, 'session expired')
-        void close(sessionId)
-      })
-      sessions.set(sessionId, session)
+      if (sessions.size + opening >= maxSessions) throw new HttpError(429, 'too_many_sessions', 'Too many concurrent sessions')
+      opening++
+      try {
+        const session = await BrowserSession.open(browser, sessionId, site, expiresAt, consume, log, () => {
+          log.info({ sessionId }, 'session expired')
+          void close(sessionId)
+        })
+        sessions.set(sessionId, session)
+      } finally {
+        opening--
+      }
       return { ok: true }
     },
     'POST /sessions/login': async (req, body) => {
@@ -88,6 +96,7 @@ export async function createWorker(options: WorkerOptions) {
   return {
     server,
     async shutdown() {
+      stopping = true
       await Promise.all([...sessions.keys()].map(close))
       await browser.close()
       server.close()

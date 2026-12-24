@@ -2,7 +2,7 @@
 
 Self-hosted credential broker and controlled browser for the Hermes AI agent. Hermes asks to sign in to a site; you approve in a native macOS prompt (with Touch ID), or per grant in Telegram, Discord or automatically; a sandboxed browser types the password so the agent never sees it. Purchases are blocked at the network layer until you approve the exact order.
 
-**Status: MVP.** The Swift helper in `native/AgentVaultHelper/` has been built on macOS, paired with the broker and used for a fake-account login (Keychain storage, approval prompt and loopback server). Its protocol crypto (`Crypto.swift`) is also verified against the broker by `scripts/verify-crypto-interop.sh`. Denial, purchase approval, Touch ID and replay rejection have not been exercised by hand yet. Everything else (broker, browser worker, MCP adapter, dev helper) is covered by tests against a Node dev helper that implements the same protocol. See [docs/security-limitations.md](docs/security-limitations.md).
+**Status: MVP.** The Swift helper in `native/AgentVaultHelper/` has been run on a real Mac with fake accounts: pairing, login, denial, purchase approval, Touch ID and replay rejection. Its protocol crypto (`Crypto.swift`) is also verified against the broker by `scripts/verify-crypto-interop.sh`. No real shopping site has been tested yet. Everything else (broker, browser worker, MCP adapter, dev helper) is covered by tests against a Node dev helper that implements the same protocol. See [docs/security-limitations.md](docs/security-limitations.md).
 
 ## How it works
 

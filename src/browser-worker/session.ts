@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import type { Browser, BrowserContext, Page, Route } from 'playwright'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { Browser, BrowserContext, Page, Request, Route } from 'playwright'
 import { sha256 } from '../shared/ids.ts'
 import type { Logger } from '../shared/logger.ts'
 import { orderSummarySchema, type OrderSummary, type Site } from '../shared/sites.ts'
@@ -12,6 +13,19 @@ export type ConsumeApproval = (sessionId: string, summaryHash: string) => Promis
 
 type Blocked = NonNullable<ActionResult['blocked']>[number]
 type TransactionEvent = NonNullable<ActionResult['transaction']>
+type RejectReason = Extract<Verdict, { allow: false }>['reason']
+
+/** Whole sign-in, kept under the broker's WORKER_TIMEOUT_MS so the broker learns the outcome. */
+const LOGIN_BUDGET_MS = 40_000
+/** How long an action waits for the background requests it caused; a long poll or event stream never finishes. */
+const BACKGROUND_SETTLE_MS = 2000
+
+async function track<T>(set: Set<Promise<unknown>>, work: Promise<T>): Promise<T> {
+  const settled = work.then(() => undefined, () => undefined)
+  set.add(settled)
+  void settled.then(() => set.delete(settled))
+  return work
+}
 
 /** Canonical hash of what the user is shown, so approval binds to the exact order. */
 const hashSummary = (summary: OrderSummary) => sha256(JSON.stringify(orderSummarySchema.parse(summary)))
@@ -24,7 +38,12 @@ export class BrowserSession {
   private readonly refAttr = `data-av-${randomBytes(6).toString('hex')}`
   private readonly secrets = new Set<string>()
   private readonly guard: (url: string, method: string) => Promise<Verdict>
-  private readonly pending = new Set<Promise<void>>()
+  private readonly consume: ConsumeApproval
+  private readonly log: Logger
+  /** Policy decisions and main-frame navigations. Every action waits for these. */
+  private readonly pending = new Set<Promise<unknown>>()
+  /** Sub-resource responses requested since the current action began. */
+  private readonly background = new Set<Promise<unknown>>()
   private blocked: Blocked[] = []
   private transaction: TransactionEvent | undefined
   /** Order summary read just before the current action; the page DOM is unreadable mid-navigation. */
@@ -34,12 +53,14 @@ export class BrowserSession {
   private expiryTimer: NodeJS.Timeout | undefined
   closed = false
 
-  private constructor(id: string, site: Site, context: BrowserContext, page: Page) {
+  private constructor(id: string, site: Site, context: BrowserContext, page: Page, consume: ConsumeApproval, log: Logger) {
     this.id = id
     this.site = site
     this.context = context
     this.page = page
     this.guard = createGuard(site)
+    this.consume = consume
+    this.log = log
   }
 
   static async open(browser: Browser, id: string, site: Site, expiresAt: number, consume: ConsumeApproval, log: Logger, onExpire: () => void) {
@@ -49,17 +70,24 @@ export class BrowserSession {
       viewport: { width: 1280, height: 900 },
       locale: 'en-GB',
     })
-    const page = await context.newPage()
-    const session = new BrowserSession(id, site, context, page)
-    await context.route('**/*', (route) => session.track(session.onRequest(route, consume, log)))
-    await context.routeWebSocket(/.*/, async (ws) => {
-      if ((await session.guard(ws.url().replace(/^ws/, 'http'), 'GET')).allow === true) ws.connectToServer()
-      else ws.close()
-    })
-    context.on('page', (p) => { if (p !== page) void p.close() }) // single tab: no popups, no window.open escapes
-    page.on('dialog', (d) => void d.dismiss())
-    session.setExpiry(expiresAt, onExpire)
-    return session
+    try {
+      const page = await context.newPage()
+      const session = new BrowserSession(id, site, context, page, consume, log)
+      await context.route('**/*', (route) => session.onRequest(route))
+      await session.vetRedirectHops()
+      await context.routeWebSocket(/.*/, async (ws) => {
+        if ((await session.guard(ws.url().replace(/^ws/, 'http'), 'GET')).allow === true) ws.connectToServer()
+        else ws.close()
+      })
+      // Single tab: no popups, no window.open escapes. Both calls reject if the target is already gone.
+      context.on('page', (p) => { if (p !== page) p.close().catch(() => undefined) })
+      page.on('dialog', (d) => { d.dismiss().catch(() => undefined) })
+      session.setExpiry(expiresAt, onExpire)
+      return session
+    } catch (err) {
+      await context.close().catch(() => undefined)
+      throw err
+    }
   }
 
   setExpiry(expiresAt: number, onExpire: () => void) {
@@ -68,53 +96,101 @@ export class BrowserSession {
     this.expiryTimer.unref()
   }
 
-  private track(work: Promise<void>) {
-    this.pending.add(work)
-    void work.finally(() => this.pending.delete(work))
-    return work
+  /** False for sub-resources, iframes and popups. `frame()` throws for a popup whose page does not exist yet. */
+  private isMainNavigation(request: Request) {
+    try {
+      return request.isNavigationRequest() && request.frame() === this.page.mainFrame()
+    } catch {
+      return false
+    }
   }
 
-  private async onRequest(route: Route, consume: ConsumeApproval, log: Logger) {
+  private isPopup(request: Request) {
+    try {
+      return request.frame().page() !== this.page
+    } catch {
+      return true
+    }
+  }
+
+  /** Must never reject: Playwright does not await it, so a rejection would take the whole worker down. */
+  private async onRequest(route: Route) {
+    try {
+      const respond = await track(this.pending, this.decide(route))
+      await track(this.isMainNavigation(route.request()) ? this.pending : this.background, respond())
+    } catch {
+      this.log.warn({ sessionId: this.id }, 'request handling failed')
+      await route.abort('failed').catch(() => undefined)
+    }
+  }
+
+  /** Applies the policy and returns how to answer the request. */
+  private async decide(route: Route): Promise<() => Promise<void>> {
     const request = route.request()
+    if (this.isPopup(request)) return () => this.reject(route, request.url(), 'popup_blocked')
     const verdict = await this.guard(request.url(), request.method())
     if (verdict.allow === 'transaction') {
       // Only a top-level navigation started during an agent action may spend an approval, not page scripts or prefetches.
-      const summary = request.isNavigationRequest() && request.frame() === this.page.mainFrame() ? this.summaryBeforeAction : undefined
-      const decision = summary ? await consume(this.id, hashSummary(summary)) : { allowed: false, reason: 'order_summary_unreadable' }
+      const summary = this.isMainNavigation(request) ? this.summaryBeforeAction : undefined
+      const decision = summary ? await this.consume(this.id, hashSummary(summary)) : { allowed: false, reason: 'order_summary_unreadable' }
       this.transaction = { status: decision.allowed ? 'submitted' : 'blocked', reason: decision.reason }
-      log.info({ sessionId: this.id, allowed: decision.allowed, reason: decision.reason }, 'transaction boundary reached')
-      return decision.allowed ? this.forward(route) : this.block(route)
+      this.log.info({ sessionId: this.id, allowed: decision.allowed, reason: decision.reason }, 'transaction boundary reached')
+      return () => (decision.allowed ? this.forward(route) : this.block(route))
     }
-    if (verdict.allow === true) return this.forward(route)
-    return this.reject(route, request.url(), verdict.reason)
+    if (verdict.allow === true) return () => this.forward(route)
+    return () => this.reject(route, request.url(), verdict.reason)
   }
 
-  private reject(route: Route, url: string, reason: Exclude<Verdict, { allow: true } | { allow: 'transaction' }>['reason']) {
-    if (route.request().isNavigationRequest()) this.blocked.push({ url: new URL(url).origin, reason })
-    if (reason === 'manual_checkout_required') this.transaction = { status: 'blocked', reason }
+  private reject(route: Route, url: string, reason: RejectReason) {
+    this.report(url, reason, route.request().isNavigationRequest())
     return this.block(route)
   }
 
+  private report(url: string, reason: RejectReason, isNavigation: boolean) {
+    if (isNavigation) this.blocked.push({ url: new URL(url).origin, reason })
+    // An order that was already submitted stays submitted, even if the page it redirects to is blocked.
+    if (reason === 'manual_checkout_required') this.transaction ??= { status: 'blocked', reason }
+  }
+
   /**
-   * Playwright does not route redirect hops, so a request is fetched with redirects
-   * disabled and each Location is checked by the guard before the browser may follow it.
+   * Playwright routes the first request of a redirect chain and lets the browser follow the rest
+   * unseen. A CDP listener on the same page is told about every hop, so each one is checked here.
+   * If a check fails to complete, the hop stays paused rather than being let through.
    */
+  private async vetRedirectHops() {
+    const cdp = await this.context.newCDPSession(this.page)
+    cdp.on('Fetch.requestPaused', ({ requestId, request, redirectedRequestId, resourceType }) => {
+      const vet = async () => {
+        const verdict = redirectedRequestId ? await this.guard(request.url, request.method) : { allow: true as const }
+        if (verdict.allow === true) return cdp.send('Fetch.continueRequest', { requestId })
+        const isNavigation = resourceType === 'Document'
+        this.report(request.url, verdict.allow === 'transaction' ? 'manual_checkout_required' : verdict.reason, isNavigation)
+        if (isNavigation) this.navigationBlocked = true
+        return cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+      }
+      track(this.pending, vet()).catch(() => undefined)
+    })
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+  }
+
+  /** Fetched with redirects disabled so the first Location is checked before the browser sees it. */
   private async forward(route: Route) {
     if (route.request().url().startsWith('data:')) return route.continue()
     const response = await route.fetch({ maxRedirects: 0 }).catch(() => undefined)
     if (!response) return route.abort('failed')
     const location = response.headers()['location']
-    if (response.status() >= 300 && response.status() < 400 && location) {
+    const status = response.status()
+    if (status >= 300 && status < 400 && location) {
       const target = URL.parse(location, route.request().url())?.href
       if (!target) return route.abort('failed')
-      const verdict = await this.guard(target, 'GET')
+      const verdict = await this.guard(target, status === 307 || status === 308 ? route.request().method() : 'GET')
       if (verdict.allow !== true) return this.reject(route, target, verdict.allow === 'transaction' ? 'manual_checkout_required' : verdict.reason)
     }
     return route.fulfill({ response })
   }
 
   private block(route: Route) {
-    if (route.request().isNavigationRequest() && route.request().frame() === this.page.mainFrame()) this.navigationBlocked = true
+    if (this.isMainNavigation(route.request())) this.navigationBlocked = true
     return route.abort('blockedbyclient')
   }
 
@@ -135,21 +211,30 @@ export class BrowserSession {
 
   async login(username: string, password: string): Promise<boolean> {
     const { login, origin } = this.site
-    await this.page.goto(login.url, { waitUntil: 'domcontentloaded' })
-    // Never type a credential into a page outside the site's own origin; checked again right before the password.
-    const onLoginPage = () => new URL(this.page.url()).origin === origin
-    if (!onLoginPage()) return false
+    const deadline = Date.now() + LOGIN_BUDGET_MS
+    const within = (max = LOGIN_BUDGET_MS) => ({ timeout: Math.max(1, Math.min(max, deadline - Date.now())) })
+    const onSiteOrigin = () => new URL(this.page.url()).origin === origin
     this.secrets.add(password)
-    await this.page.fill(login.username, username)
-    if (!onLoginPage()) return false
-    await this.page.fill(login.password, password)
-    await this.page.click(login.submit)
-    const success = new RegExp(login.successPath)
+    let step = 'open login page'
     try {
-      await this.page.waitForURL((u) => u.origin === origin && success.test(u.pathname), { timeout: 15_000 })
+      await this.page.goto(login.url, { waitUntil: 'domcontentloaded', ...within() })
+      if (!onSiteOrigin()) return false
+      step = 'fill username'
+      await this.page.fill(login.username, username, within())
+      step = 'fill password'
+      // The handle belongs to the document checked here, so a navigation in between cannot receive the password.
+      const field = await this.page.waitForSelector(login.password, within())
+      if (!onSiteOrigin()) return false
+      await field.fill(password, within())
+      step = 'submit'
+      await this.page.click(login.submit, within())
+      step = 'wait for successPath'
+      const success = new RegExp(login.successPath)
+      await this.page.waitForURL((u) => u.origin === origin && success.test(u.pathname), within(15_000))
       return true
     } catch {
-      await this.page.fill(login.password, '').catch(() => undefined)
+      // Playwright quotes typed values in its error text, so the error itself must never be logged or rethrown.
+      this.log.warn({ sessionId: this.id, site: this.site.id, step }, 'sign-in failed')
       return false
     }
   }
@@ -186,14 +271,22 @@ export class BrowserSession {
     const raw = await this.page.evaluate(collectSnapshot, this.refAttr)
     const cookies = (await this.context.cookies()).map((c) => c.value)
     const secrets = [...this.secrets, ...cookies]
-    const text = truncate(scrub(raw.text, secrets))
-    const elements = raw.elements.map((e) => ({ ...e, name: scrub(e.name, secrets), ...(e.href ? { href: scrub(e.href, secrets) } : {}) }))
-    return { untrusted: true, notice: UNTRUSTED_NOTICE, warnings: injectionWarnings(raw.text), title: scrub(raw.title, secrets), url: scrub(raw.url, secrets), text, elements }
+    // Scrub before shortening: a secret cut in half no longer matches.
+    const safe = (value: string, max: number) => scrub(value, secrets).slice(0, max)
+    const elements = raw.elements.map((e) => ({
+      ...e,
+      name: safe(e.name, 120),
+      ...(e.href && { href: safe(e.href, 300) }),
+      ...(e.options && { options: e.options.map((o) => safe(o, 120)) }),
+      ...(e.selected && { selected: safe(e.selected, 120) }),
+    }))
+    return { untrusted: true, notice: UNTRUSTED_NOTICE, warnings: injectionWarnings(raw.text), title: safe(raw.title, 200), url: scrub(raw.url, secrets), text: truncate(scrub(raw.text, secrets)), elements }
   }
 
   async act(action: WorkerAction): Promise<ActionResult> {
     this.blocked = []
     this.transaction = undefined
+    this.background.clear()
     this.summaryBeforeAction = this.onCheckoutPage() ? await this.readOrderSummary().catch(() => undefined) : undefined
     const extra: Partial<ActionResult> = {}
     switch (action.type) {
@@ -218,6 +311,8 @@ export class BrowserSession {
         break
     }
     await this.page.waitForLoadState('domcontentloaded').catch(() => undefined)
+    await Promise.all(this.pending)
+    await Promise.race([Promise.all(this.background), sleep(BACKGROUND_SETTLE_MS, undefined, { ref: false })])
     await Promise.all(this.pending)
     this.summaryBeforeAction = undefined
     await this.recoverFromBlockedNavigation()

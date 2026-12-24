@@ -37,7 +37,7 @@ describe('createGuard', () => {
     expect(await dev('https://shop.example/checkout/submit', 'GET')).toEqual({ allow: 'transaction' })
   })
   it('cannot be bypassed by case, trailing slashes, matrix params or encoding (audit finding)', async () => {
-    for (const path of ['/Checkout/Submit', '/checkout/submit/', '/checkout/submit;x=1', '/checkout//submit', '/checkout/%73ubmit']) {
+    for (const path of ['/Checkout/Submit', '/checkout/submit/', '/checkout/submit;x=1', '/checkout;x=1/submit', '/checkout/submit;x=%2Fy', '/checkout//submit', '/checkout/%73ubmit']) {
       expect(await dev(`https://shop.example${path}`, 'POST'), path).toEqual({ allow: 'transaction' })
     }
   })

@@ -145,9 +145,17 @@ export function createBroker({ db, sites, helper, chat, worker, audit, now = Dat
     audit({ event: 'login_approval', outcome: decision, ...entry, detail: { requestId, channel: 'helper' } })
     if (decision !== 'approved' || !credential) return refused(decision)
 
-    const { ok } = await worker.login(sessionId, credential.username, credential.password)
+    // The user may have taken minutes to answer; access can be withdrawn meanwhile.
+    liveSession(agent, sessionId)
+    if (!grant(agent.id, accountId)) throw forbidden(agent, 'The grant for this account was revoked', { sessionId, accountId })
+
+    const { ok } = await worker.login(sessionId, credential.username, credential.password).catch(() => ({ ok: false }))
     audit({ event: 'login_result', outcome: ok ? 'authenticated' : 'failed', agentId: agent.id, sessionId, accountId })
-    if (!ok) return { status: 'login_failed' }
+    if (!ok) {
+      // The site may have accepted the password anyway, and a signed-in browser must not live on as an anonymous session.
+      void endSession(session, 'revoked')
+      return { status: 'login_failed', message: 'Sign-in did not complete and this session was closed. Open a new session to try again.' }
+    }
 
     const expiresAt = now() + minutes * 60_000
     const upgraded = db.prepare("UPDATE sessions SET state = 'authenticated', account_id = ?, expires_at = ? WHERE id = ? AND state = 'anonymous'").run(accountId, expiresAt, sessionId)
@@ -201,6 +209,7 @@ export function createBroker({ db, sites, helper, chat, worker, audit, now = Dat
 
     async browser_navigate(agent, { url, sessionId }) {
       const origin = new URL(url).origin
+      const isNew = !sessionId
       if (!sessionId) {
         const site = grantsFor(agent).map((a) => siteFor(a.site_id)).find((s) => siteOrigins(s).includes(origin))
         if (!site) throw forbidden(agent, `Origin ${origin} is not allowlisted for this agent`, { detail: { origin } })
@@ -208,7 +217,13 @@ export function createBroker({ db, sites, helper, chat, worker, audit, now = Dat
       }
       const session = liveSession(agent, sessionId)
       if (!siteOrigins(siteFor(session.site_id)).includes(origin)) throw forbidden(agent, `Origin ${origin} is not allowed in this session`, { sessionId, detail: { origin } })
-      return { sessionId, ...(await act(agent, session, { type: 'navigate', url })) }
+      try {
+        return { sessionId, ...(await act(agent, session, { type: 'navigate', url })) }
+      } catch (err) {
+        // The agent never learns this id, so an open session would only use up a browser slot until it expires.
+        if (isNew) void endSession(session, 'revoked')
+        throw err
+      }
     },
 
     request_login: (agent, input) => withPrompt(input.sessionId, () => requestLogin(agent, input)),
