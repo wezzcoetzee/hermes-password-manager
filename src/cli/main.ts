@@ -42,6 +42,7 @@ const { values, positionals } = parseArgs({
 })
 
 const agent = typeof values.agent === 'string' ? values.agent : 'hermes'
+const CHAT_DEFAULT_HINT = 'New grants now ask in chat. To move an existing account over, run: agentvault grant <account-id> (add --transactions if it has it)'
 const optional = (flag: string, value: unknown) => (typeof value === 'string' ? [flag, value] : [])
 
 function siteOrigin(siteId: string): string {
@@ -123,7 +124,7 @@ switch (command) {
   }
   case 'grant': {
     const id = positionals[0]
-    const approval = values.approval ?? 'prompt'
+    const approval = values.approval ?? (id && admin(['default-approval']))
     if (!id || !isApprovalMode(approval)) {
       throw new Error(`Usage: agentvault grant <account-id> [--transactions] [--approval ${APPROVAL_MODES.join('|')}] [--agent hermes]`)
     }
@@ -152,6 +153,7 @@ switch (command) {
     if (typeof chatId !== 'string') throw new Error('Usage: agentvault chat telegram --chat-id <your numeric Telegram user id>')
     // The token goes straight to the broker's store and is never echoed or written on the host.
     console.log(admin(['chat-telegram', '--chat-id', chatId], await ask('AgentVault bot token (hidden): ', true)))
+    console.log(CHAT_DEFAULT_HINT)
     break
   }
   case 'chat discord': {
@@ -161,6 +163,7 @@ switch (command) {
     // With a channel, the token may be Hermes' own bot (ADR 0009).
     const args = ['chat-discord', '--user-id', userId, ...(channelId ? ['--channel-id', channelId] : [])]
     console.log(admin(args, await ask(`${channelId ? 'Discord' : 'AgentVault'} bot token (hidden): `, true)))
+    console.log(CHAT_DEFAULT_HINT)
     break
   }
   case 'audit':
@@ -182,7 +185,8 @@ switch (command) {
   credential rotate <id> --site <site>               replace a stored password
   credential remove <id>                             delete from Keychain and the broker
   grant <id> [--transactions] [--approval mode]      allow an agent to use an account; [--agent name]
-                                                     login approval: prompt (default), chat or auto
+                                                     login approval: prompt, chat or auto; default is chat
+                                                     once a chat bot is set up, otherwise prompt
   revoke <id> [--agent name]                         remove that permission
   chat telegram --chat-id <id>                       set up AgentVault's own Telegram bot for chat approvals
   chat discord --user-id <id> [--channel-id <id>]    or Discord: DMs from AgentVault's bot, or posts in a channel,

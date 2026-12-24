@@ -60,13 +60,46 @@ docker compose --profile dev down -v # clean up
 You need Docker Desktop or OrbStack, Node 24 or newer, and the Xcode Command Line Tools. Or point your agent at [skills/setup/SKILL.md](skills/setup/SKILL.md) and let it walk you through.
 
 ```bash
-scripts/install.sh                                   # builds the helper, starts Docker services, pairs them, connects Hermes
+scripts/install.sh      # builds the helper, starts Docker services, pairs them, connects Hermes
 export PATH="$HOME/.agentvault/bin:$PATH"
+
+# Once: approve sign-ins from your phone. Paste the bot token when asked.
+agentvault chat discord --user-id <your-id> --channel-id <channel-id>
+
+# Once per account
 agentvault credential add my-account --site <site>   # you type the password into a Mac window
-agentvault grant my-account                          # add --transactions to let the agent ask to buy
+agentvault grant my-account                          # confirm with Touch ID; add --transactions to let the agent ask to buy
 ```
 
-`<site>` is the `id` of a file in `sites/`. Only `test-shop` ships, so [add an adapter](docs/operations.md#adding-a-site-adapter) for each real site. To approve sign-ins from your phone, set up [Telegram or Discord](docs/operations.md#login-approval-modes). Every command is in the [CLI reference](docs/operations.md#cli-reference).
+`<site>` is the `id` of a file in `sites/`. Only `test-shop` ships, so [add an adapter](docs/operations.md#adding-a-site-adapter) for each real site. Every command is in the [CLI reference](docs/operations.md#cli-reference).
+
+## Approve from your phone
+
+You need to be at the Mac once, for the setup above. After that, each time your agent wants to sign in, a message appears in Discord. React ✅ within 120 seconds and AgentVault signs in. Only your reaction counts, so the agent cannot approve itself.
+
+The bot can be the one Hermes already uses, posting in a channel you share with it. Leave out `--channel-id` to get DMs from a separate bot instead. See [how to find the ids and set up the bot](docs/operations.md#set-up-discord-approval), or [use Telegram](docs/operations.md#set-up-telegram-approval).
+
+### Choose per account
+
+| `agentvault grant my-account` with | Each sign-in | Good for |
+|---|---|---|
+| `--approval chat` (default once a chat bot is set up) | You approve in Discord or Telegram | Most accounts |
+| `--approval auto` | Nobody is asked; it is only logged | Low-risk accounts your agent can use freely |
+| `--approval prompt` (default without a chat bot) | You approve on the Mac with Touch ID | Accounts you only want used while you are there |
+
+Accounts you granted before setting up the bot stay as they were. Run `agentvault grant <id>` again to switch one to chat, adding `--transactions` if it should keep purchases. `agentvault grants` shows what each account uses.
+
+### What works while you are away
+
+| The Mac is | Sign-ins with `chat` or `auto` | Purchases |
+|---|---|---|
+| Awake and unlocked | Yes | Approve on the Mac |
+| Awake with the screen locked | Yes | No |
+| Asleep, off or logged out | No | No |
+
+Your passwords stay on that Mac, so **install AgentVault on one that stays on**, such as a Mac mini, rather than a laptop you close. After a restart, sign in to the Mac once so everything starts again. Purchases always need you at the Mac.
+
+Discord approval has been tested against a simulated Discord, not the real service yet, so try one sign-in before you rely on it.
 
 ## How it works
 
@@ -196,4 +229,4 @@ docs/               architecture, ADRs, research, threat model, limitations, ope
 - [Security limitations](docs/security-limitations.md)
 - [Operations](docs/operations.md)
 - [Research (Hermes, Apple Passwords, macOS options)](docs/research.md)
-- ADRs: [0001](docs/adr/0001-hybrid-native-plus-docker.md), [0002](docs/adr/0002-apple-passwords-not-integrated.md), [0003](docs/adr/0003-network-level-transaction-boundary.md), [0004](docs/adr/0004-site-adapters-as-reviewed-config.md), [0005](docs/adr/0005-sqlite-node-builtin-and-no-build-step.md), [0006](docs/adr/0006-signed-helper-protocol.md), [0007](docs/adr/0007-configurable-login-approval.md), [0008](docs/adr/0008-discord-chat-approval.md), [0009](docs/adr/0009-discord-shared-bot-channel.md)
+- ADRs: [0001](docs/adr/0001-hybrid-native-plus-docker.md), [0002](docs/adr/0002-apple-passwords-not-integrated.md), [0003](docs/adr/0003-network-level-transaction-boundary.md), [0004](docs/adr/0004-site-adapters-as-reviewed-config.md), [0005](docs/adr/0005-sqlite-node-builtin-and-no-build-step.md), [0006](docs/adr/0006-signed-helper-protocol.md), [0007](docs/adr/0007-configurable-login-approval.md), [0008](docs/adr/0008-discord-chat-approval.md), [0009](docs/adr/0009-discord-shared-bot-channel.md), [0010](docs/adr/0010-chat-approval-by-default.md)

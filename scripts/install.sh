@@ -91,6 +91,8 @@ cat <<DONE
 
 AgentVault is installed. Next:
   export PATH="$home/bin:\$PATH"
-  agentvault credential add <account-id> --site <site-id>   # password goes into a native dialog
-  agentvault grant <account-id> [--transactions]
+  agentvault chat discord --user-id <your-id> --channel-id <channel-id>   # approve sign-ins from your phone
+  agentvault credential add <account-id> --site <site-id>                 # password goes into a native dialog
+  agentvault grant <account-id> [--transactions]                          # asks in Discord; without a chat bot, on this Mac
+Finding the Discord ids, and Telegram: docs/operations.md#set-up-discord-approval
 DONE
