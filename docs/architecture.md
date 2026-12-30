@@ -1,6 +1,41 @@
 # Architecture
 
-## Components
+AgentVault lets an AI agent (Hermes) browse and sign in to websites without ever seeing the password, and asks a person before money moves. The agent's tool calls reach a policy broker in Docker, which drives a separate browser container and asks a native macOS helper for approval and credentials. The dev helper stands in for the Mac on Linux, with fake accounts only.
+
+## Topology
+
+```mermaid
+flowchart TB
+  subgraph U["Untrusted"]
+    M["Hermes model + page content"]
+    WEB["Merchant websites"]
+  end
+  subgraph HOST["macOS user session"]
+    OP["Operator"]
+    CLI["agentvault CLI"]
+    AD["MCP adapter"]
+    HP["Native helper"]
+    KC[("Keychain")]
+  end
+  subgraph VM["Docker Desktop VM"]
+    BR["Broker"]
+    DB[("broker-data: SQLite, keys")]
+    WK["Worker + Chromium"]
+  end
+  CHAT["Telegram or Discord"]
+  M -- "tool calls only" --> AD
+  AD -- "T1 bearer token" --> BR
+  BR -- "T2 worker token, internal net" --> WK
+  WK -- "consume approval" --> BR
+  BR -- "T3 signed + pinned keys" --> HP
+  HP -- "reads credential" --> KC
+  WK -- "T4 allowlist guard" --> WEB
+  BR -- "T5 bot token, chat grants only" --> CHAT
+  BR -- "state and audit" --> DB
+  OP -- "admin commands" --> CLI
+  CLI -- "docker compose exec" --> BR
+  CLI -- "pair, enroll, unattended" --> HP
+```
 
 | Component | Runs | Responsibility | Holds |
 |---|---|---|---|
@@ -8,6 +43,7 @@
 | credential-broker (`src/broker`) | Docker, published `127.0.0.1:7800` | AuthN of agents, grants, session state, approvals, audit, all policy decisions. Internal API on `:7801` for the worker. Optional Telegram long poll or Discord reaction polling for chat login approvals | SQLite DB, broker keypairs (volume `broker-data`), worker token (docker secret), chat bot token (`settings`) |
 | browser-worker (`src/browser-worker`) | Docker, no published port | Playwright Chromium contexts, one per session; network guard; types the password; reads order summary; scrubs output | Session cookies and the password transiently, in memory |
 | Native helper (`native/AgentVaultHelper`) | Host, LaunchAgent in the GUI session | Keychain storage, native prompts, Touch ID, signs responses, seals credentials | Passwords (Keychain), helper keypair, pinned broker keys |
+| Operator CLI (`src/cli`) | Host, run by the operator | `agentvault` commands: runs `src/broker/admin.ts` inside the broker container through `docker compose exec`, and calls the helper to pair, enroll and set `unattended`. Admin has no network API | Never handles passwords; writes agent token files under `~/.agentvault` |
 | Dev helper (`src/dev-helper`) | Linux dev/CI | Same protocol as the Swift helper, plaintext store, TTY prompt | Plaintext credentials (fake only) |
 | Site adapters (`sites/*.json`) | Loaded by broker, sent to worker on session open | Per-site origins, login selectors, checkout boundary | Nothing secret |
 
@@ -15,29 +51,7 @@ The adapter is deliberately thin. The broker is the only policy decision point; 
 
 ## Trust boundaries
 
-```mermaid
-flowchart TB
-  subgraph U[Untrusted]
-    M[Hermes model + page content]
-    WEB[Merchant websites]
-  end
-  subgraph HOST[macOS user session]
-    AD[MCP adapter]
-    HP[Native helper]
-    KC[(Keychain)]
-  end
-  subgraph VM[Docker Desktop VM]
-    BR[Broker]
-    WK[Worker + Chromium]
-  end
-  M -- tool calls only --> AD
-  AD -- "T1 bearer token" --> BR
-  BR -- "T2 worker token, internal net" --> WK
-  BR -- "T3 signed + pinned keys" --> HP
-  HP --> KC
-  WK -- "T4 allowlist guard" --> WEB
-  BR -- "T5 bot token, owner-only taps" --> TG[Telegram or Discord, chat grants only]
-```
+The T1 to T5 labels are the edges in the topology diagram.
 
 | Boundary | Control |
 |---|---|
@@ -157,7 +171,7 @@ sequenceDiagram
 
 The first click shows the blocked-before-approval case. The block is at the network layer inside the worker, so it does not depend on the agent clicking the right button ([ADR 0003](adr/0003-network-level-transaction-boundary.md)). Consume denial reasons: `session_not_authenticated`, `no_valid_approval`, `approval_expired`, `order_changed_since_approval`, `approval_already_used`, `order_summary_unreadable`, `broker_unreachable`.
 
-Sites without a `checkout` adapter return `manual_checkout_required` from `request_transaction_approval`, and the worker blocks non-GET/HEAD requests to checkout-like paths.
+On every site, the worker also blocks non-GET/HEAD requests to other checkout-like paths, and treats `submitPath` on an extra origin as never approvable. Sites without a `checkout` adapter return `manual_checkout_required` from `request_transaction_approval`.
 
 ## Session lifecycle
 
@@ -167,7 +181,7 @@ stateDiagram-v2
   anonymous --> authenticated: approved login (expiry reset)
   anonymous --> expired: timeout
   authenticated --> expired: timeout
-  anonymous --> revoked: revoke_session or agent disabled
+  anonymous --> revoked: revoke_session, agent disabled, failed sign-in or failed first navigation
   authenticated --> revoked: revoke_session, grant revoked, account removed or agent disabled
   anonymous --> terminated: broker boot
   authenticated --> terminated: broker boot
@@ -176,7 +190,7 @@ stateDiagram-v2
   terminated --> [*]
 ```
 
-Expiry is enforced three ways: on each access (`liveSession`), by a 15s sweeper in the broker, and by a timer in the worker. The same access check and sweeper revoke sessions whose agent was disabled, and signed-in sessions whose grant or account was removed; admin commands change only grants, accounts and agents. Ending a session also expires its pending and approved transaction approvals, and so does boot. A new `request_transaction_approval` expires the session's earlier approvals, so only the latest decision counts. Closing a session destroys its Chromium context (cookies included). The broker calls `close-all` on the worker at startup, retrying every 3s up to 20 times.
+Expiry is enforced three ways: on each access (`liveSession`), by a 15s sweeper in the broker, and by a timer in the worker. The same access check and sweeper revoke sessions whose agent was disabled, and signed-in sessions whose grant or account was removed; admin commands change only grants, accounts and agents. Ending a session also expires its pending and approved transaction approvals, and so does boot. A new `request_transaction_approval` expires the session's earlier approvals, so only the latest decision counts. Closing a session destroys its Chromium context (cookies included). Only one approval, login or purchase, can be pending per session (`approval_pending`), so an agent cannot flood the user with prompts. The broker calls `close-all` on the worker at startup, retrying every 3s up to 20 times.
 
 ## Broker to helper protocol
 
@@ -202,7 +216,7 @@ Binding the key to `requestId` means a sealed credential cannot be replayed unde
 
 **Pairing** (`agentvault pair`): the CLI fetches both broker public keys (`admin pubkeys`), pipes them to `helper pair`, which stores them and prints the helper public key; the CLI pipes that to `admin pair-helper`, which stores it in `settings`. Broker private keys exist only in the `broker-data` volume, never on the macOS filesystem. Re-pairing is a deliberate admin act.
 
-Approval timeout: 120s (`APPROVAL_TIMEOUT_MS`); the broker's HTTP timeout is 130s (`HELPER_TIMEOUT_MS`). The adapter's 295s budget for approval tools is the sum of a chat approval, a helper call and a worker call, so a `chat` grant on an account without the unattended flag normally fits. If the adapter still times out, the broker finishes the request and the agent is told to check its status.
+Approval timeout: 120s (`APPROVAL_TIMEOUT_MS`); the broker's HTTP timeout is 130s (`HELPER_TIMEOUT_MS`). The adapter's 295s budget for approval tools is the sum of a chat approval, a helper call and a worker call, so a `chat` grant on an account without the unattended flag normally fits. If the adapter still times out, the broker finishes the request and the agent is told to check its status. MCP clients must allow at least the adapter's budget; the installer and `hermes/config.example.yaml` set Hermes to 320s.
 
 ## Broker to worker
 
@@ -215,6 +229,21 @@ Plain HTTP on the `core` network (`internal: true`). Every call carries `x-av-wo
 - WebSockets go through `routeWebSocket` with the same guard. Service workers, downloads, popups (single tab, reported to the agent as `popup_blocked`) and dialogs are blocked or dismissed.
 - An action waits for policy decisions and main-frame navigations, and at most 2s for sub-resources it triggered, so a long poll cannot stall later tool calls.
 - Snapshots: input values never returned, text capped at 8000 chars, password and cookie values and card-number patterns scrubbed, instruction-like text flagged (advisory), output labelled untrusted.
+- Screenshots work only for sites that set `screenshots`, with form fields masked.
 - Login refuses to type unless the page is on the site's own origin. Playwright errors quote typed values, so sign-in errors are reduced to the name of the failed step before logging.
 - A sign-in that fails or times out returns `login_failed` and closes the session, because the site may have accepted the password anyway.
 - If Chromium exits, the worker process exits too and Docker restarts it.
+
+## Key decisions
+
+| Chosen | Rejected | Why |
+|---|---|---|
+| Native helper on the host, broker and browser in containers ([ADR 0001](adr/0001-hybrid-native-plus-docker.md)) | All native; all Docker; Playwright on the host | Containers cannot reach the Keychain or Touch ID, and page content must not run next to the secrets |
+| macOS Keychain as the credential store ([ADR 0002](adr/0002-apple-passwords-not-integrated.md)) | Apple Passwords, AutoFill, unofficial extension channels, Safari sessions | No supported way for a third-party process to read them |
+| Purchase boundary on network requests ([ADR 0003](adr/0003-network-level-transaction-boundary.md)) | Blocking buttons in the DOM; trusting the agent to ask first; blocking all non-GET | The first two can be bypassed, the third breaks logins and carts |
+| Sites as reviewed JSON in the image ([ADR 0004](adr/0004-site-adapters-as-reviewed-config.md)) | Agent-supplied URLs and selectors; learned selectors; per-site plugins | A prompt-injected agent must not be able to point a login elsewhere |
+| `node:sqlite`, TypeScript run without a build ([ADR 0005](adr/0005-sqlite-node-builtin-and-no-build-step.md)) | better-sqlite3 or an ORM; Postgres; emitted bundles | Smaller supply chain and nothing extra to run or keep in sync |
+| Signed messages and sealed credentials ([ADR 0006](adr/0006-signed-helper-protocol.md)) | Bearer token; mTLS; Unix socket; plaintext over loopback | Resists replay and impersonation, and binds each answer to its request |
+| Chat consent plus a per-account `unattended` flag on the helper ([ADR 0007](adr/0007-configurable-login-approval.md)) | Consent checked by the broker alone; replies through Hermes' gateway; webhooks | A compromised broker or the agent must not be able to approve on its own |
+| Discord reactions, optionally on Hermes' bot in a channel ([ADR 0008](adr/0008-discord-chat-approval.md), [ADR 0009](adr/0009-discord-shared-bot-channel.md)) | Buttons over the Gateway | No inbound endpoint or WebSocket to run; the edit check covers a shared token |
+| `chat` as the default grant once a bot is set up ([ADR 0010](adr/0010-chat-approval-by-default.md)) | `auto` as default; switching existing grants | The operator is usually away from the Mac, and sign-in should still need a person |
