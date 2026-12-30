@@ -1,6 +1,6 @@
 # Agent guidance
 
-AgentVault is a local credential broker and controlled browser for Hermes. Start with [architecture](ARCHITECTURE.md), then read only the task-specific documents in the [documentation map](docs/index.md).
+AgentVault is a local credential broker and controlled browser for Hermes. Start with [architecture](docs/architecture.md), then read only the task-specific documents in the [documentation map](docs/index.md).
 
 ## Working rules
 
@@ -16,13 +16,13 @@ AgentVault is a local credential broker and controlled browser for Hermes. Start
 
 | Task | Read first | Relevant checks |
 |---|---|---|
-| Broker policy or browser guard | [Security](docs/SECURITY.md), [architecture](docs/architecture.md) | `pnpm typecheck`, `pnpm lint`, targeted unit tests and `pnpm test:e2e` |
+| Broker policy or browser guard | [Threat model](docs/threat-model.md), [architecture](docs/architecture.md) | `pnpm typecheck`, `pnpm lint`, targeted unit tests and `pnpm test:e2e` |
 | Helper protocol | [ADR 0006](docs/adr/0006-signed-helper-protocol.md), `src/shared/helper-protocol.ts` | Protocol/crypto unit tests, `scripts/verify-crypto-interop.sh`; macOS manual verification for native behavior |
 | Site adapter | [Operations](docs/operations.md#adding-a-site-adapter), `src/shared/sites.ts` | Reviewed selectors and checkout boundary using fake or explicitly authorized test accounts |
 | Storage | `migrations/`, `src/broker/db.ts` | Migration behavior and affected broker tests |
 | Docs only | [Documentation map](docs/index.md) | Local links, source paths, diagram syntax and `git diff --check` |
 
-Use `pnpm exec vitest run <test-file>` for a focused test. Full test and Docker commands are described in [quality](docs/QUALITY_SCORE.md). Do not add redundant smoke tests for documentation changes.
+Use `pnpm exec vitest run <test-file>` for a focused test. Do not add redundant smoke tests for documentation changes.
 
 ## Completion and handoff
 
