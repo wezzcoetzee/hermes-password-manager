@@ -17,7 +17,7 @@ Prerequisites: Docker Desktop, Node 24, Xcode CLT (Swift 5.9+). The script is ex
 | Command | What it does |
 |---|---|
 | `agent add [name]` | Creates an agent (default `hermes`) and writes its token to `~/.agentvault/agent-token`, or `agent-token-<name>` for other names (mode 600) |
-| `pair` | Exchanges keys between the broker and the native helper. Run it again after reinstalling either one. See [architecture](architecture.md) |
+| `pair` | Exchanges keys between the broker and the native helper. Run it again after reinstalling either one. A running helper reads the broker keys only at start, so after re-pairing restart it with `launchctl kickstart -k gui/$(id -u)/dev.agentvault.helper`. See [architecture](architecture.md) |
 | `credential add <id> --site <site> [--username u] [--label l]` | Saves a password. The helper asks for the username (if not given) and the password, then stores them in the Keychain. The broker records the account. An id that already exists is refused. `<site>` must be a reviewed adapter in `sites/`; unknown ids print the known list |
 | `credential rotate <id> --site <site>` | Replaces the stored password through the same helper prompt. Keep the username as shown: the helper denies logins if it differs from the broker record. The broker record and grants stay as they are |
 | `credential remove <id>` | Deletes the Keychain item and the broker account. The broker revokes sessions signed in to it within 15s |
@@ -143,7 +143,7 @@ Create `sites/<id>.json` (schema in `src/shared/sites.ts`, example `sites/test-s
 | `login.successPath` | Regex on the post-login path |
 | `checkout` | `null` (manual checkout) or an object |
 | `checkout.pagePath` | Regex for the checkout page path |
-| `checkout.submitPath` | Regex for the order-submit request path (any method) on the site origin; this is the purchase boundary |
+| `checkout.submitPath` | Regex for the order-submit request path (any method) on the site origin; this is the purchase boundary. The submit must be a top-level navigation; `fetch` and XHR submits are [always blocked](security-limitations.md), so keep `checkout: null` for those |
 | `checkout.summary.*` | Selectors for item rows (`item`, `name`, `variant`, `quantity`, `unitPrice`) and `shipping`, `total`, `currency`, `address`, `paymentMethod` |
 
 ### Verify a checkout adapter before enabling transactions
