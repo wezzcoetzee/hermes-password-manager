@@ -39,3 +39,8 @@ flowchart LR
 - Chat approval is only as strong as the operator's Telegram account and Telegram's servers. Telegram sees the agent name, site, account id and request id, but not usernames or passwords.
 - The broker needs outbound HTTPS to `api.telegram.org` (via `host-link`) when chat approval is configured.
 - `LoginRequest` gained `unattended`. Older helpers ignore it and prompt, which is safe. The Swift implementation has been exercised by hand through a `chat` grant; `auto` has not. Whether an unattended release can read a `WhenUnlockedThisDeviceOnly` item while the screen is locked is unverified.
+
+## Later changes
+
+- The adapter's budget for approval tools is now 295s, not the 180s above (`APPROVAL_TOOL_TIMEOUT_MS` in `src/shared/tools.ts`).
+- Unattended release with the screen locked has since been verified ([ADR 0010](0010-chat-approval-by-default.md)).

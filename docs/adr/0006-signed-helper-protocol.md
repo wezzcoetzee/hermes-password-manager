@@ -20,4 +20,4 @@ The broker in a container calls the host helper over `host.docker.internal`. Any
 ## Consequences
 - A process that reaches port 47800 without the broker key gets nothing; forged approvals fail verification.
 - Pairing is trust-on-first-use by the admin; re-pairing replaces the pinned key.
-- Two implementations (TypeScript, Swift) must stay byte-compatible (nonce input, X9.63 points, CryptoKit combined box). The Swift one is untested against the TypeScript one.
+- Two implementations (TypeScript, Swift) must stay byte-compatible (nonce input, X9.63 points, CryptoKit combined box). The Swift one was untested against the TypeScript one when this was written; `scripts/verify-crypto-interop.sh` now checks the two.

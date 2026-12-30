@@ -122,7 +122,7 @@ flowchart LR
 ```
 
 - The agent only ever talks to the broker through the MCP adapter. The broker never returns credentials or cookies.
-- Passwords live in the macOS Keychain, owned by the helper. They leave it only after you approve, sealed to the broker's key, and go straight into the browser worker's login form.
+- Passwords live in the macOS Keychain, owned by the helper. They leave it only after you approve (or without asking, for an account you set to `auto`), sealed to the broker's key, and go straight into the browser worker's login form.
 - Details: [docs/architecture.md](docs/architecture.md), [docs/threat-model.md](docs/threat-model.md).
 
 ## MCP tools
@@ -176,6 +176,7 @@ pnpm test                                     # unit + e2e
 mkdir -p secrets && openssl rand -hex 32 > secrets/worker_token   # skip if the file exists
 docker compose --profile dev up -d            # broker, worker, mock shop
 pnpm test:docker                              # full stack smoke test via the real MCP adapter
+docker compose --profile dev up -d            # the smoke test repoints the broker's helper URL; restore it
 
 # Run the dev helper by hand
 export AGENTVAULT_DEV_HELPER=1 AGENTVAULT_HELPER="node src/dev-helper/main.ts"
@@ -209,7 +210,7 @@ src/mcp-adapter/    stdio MCP server for Hermes
 src/dev-helper/     Node stand-in for the native helper (Linux dev and CI only)
 src/cli/            host-side `agentvault` CLI
 src/shared/         tool schemas, site schema, helper/worker protocols, crypto
-native/AgentVaultHelper/  Swift helper (SwiftPM): pair | enroll | delete | serve
+native/AgentVaultHelper/  Swift helper (SwiftPM): pair | enroll | delete | unattended | serve
 sites/              reviewed site adapters (JSON)
 migrations/         SQLite schema
 mock-shop/          local shop used by tests

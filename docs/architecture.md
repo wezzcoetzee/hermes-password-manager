@@ -169,7 +169,7 @@ sequenceDiagram
   W->>W: forward request to merchant
 ```
 
-The first click shows the blocked-before-approval case. The block is at the network layer inside the worker, so it does not depend on the agent clicking the right button ([ADR 0003](adr/0003-network-level-transaction-boundary.md)). Consume denial reasons: `session_not_authenticated`, `no_valid_approval`, `approval_expired`, `order_changed_since_approval`, `approval_already_used`, `order_summary_unreadable`, `broker_unreachable`.
+The first click shows the blocked-before-approval case. The block is at the network layer inside the worker, so it does not depend on the agent clicking the right button ([ADR 0003](adr/0003-network-level-transaction-boundary.md)). Only a top-level navigation during an agent action can spend an approval, so a checkout that submits with `fetch` or XHR is always blocked. Consume denial reasons: `session_not_authenticated`, `no_valid_approval`, `approval_expired`, `order_changed_since_approval`, `approval_already_used`, `order_summary_unreadable`, `broker_unreachable`.
 
 On every site, the worker also blocks non-GET/HEAD requests to other checkout-like paths, and treats `submitPath` on an extra origin as never approvable. Sites without a `checkout` adapter return `manual_checkout_required` from `request_transaction_approval`.
 
@@ -194,7 +194,7 @@ Expiry is enforced three ways: on each access (`liveSession`), by a 15s sweeper 
 
 ## Broker to helper protocol
 
-Transport: HTTP POST to `host.docker.internal:47800`, paths `/v1/login` and `/v1/transaction`. Shared definitions: `src/shared/helper-protocol.ts`, `src/shared/crypto.ts` (mirrored by `native/AgentVaultHelper/Sources/Crypto.swift`; change both together).
+Transport: HTTP POST to `host.docker.internal:47800`, paths `/v1/login` and `/v1/transaction`. Shared definitions: `src/shared/helper-protocol.ts`, `src/shared/crypto.ts` (mirrored by `native/AgentVaultHelper/Sources/AgentVaultHelper/Crypto.swift`; change both together).
 
 **Request.** Body is `LoginRequest` or `TransactionRequest` from `src/shared/helper-protocol.ts`; `LoginRequest.unattended` asks the helper to release without its prompt, which it honours only for accounts it has marked unattended. Headers `x-av-ts`, `x-av-nonce`, `x-av-signature`. Signature is ECDSA P-256 / SHA-256 (raw `r||s`, base64) by the broker signing key over:
 
