@@ -226,6 +226,8 @@ export class BrowserSession {
       const field = await this.page.waitForSelector(login.password, within())
       if (!onSiteOrigin()) return false
       await field.fill(password, within())
+      // Playwright no longer throws when a field refuses the value (e.g. a date input), so confirm it took it.
+      if (await field.inputValue(within()) !== password) throw new Error('password field did not accept the value')
       step = 'submit'
       await this.page.click(login.submit, within())
       step = 'wait for successPath'
