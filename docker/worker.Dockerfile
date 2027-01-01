@@ -1,5 +1,5 @@
 # browser-worker: owns Chromium. Playwright's image pins the browser build to the npm version.
-FROM mcr.microsoft.com/playwright:v1.64.1-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 ENV NODE_ENV=production PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 LOG_LEVEL=info
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
