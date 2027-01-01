@@ -1,5 +1,5 @@
 # credential-broker (also used for the dev-only mock shop). No browser, no native helper access.
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 ENV NODE_ENV=production PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 LOG_LEVEL=info
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
